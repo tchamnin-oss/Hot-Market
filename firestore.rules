@@ -1,0 +1,314 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Reusable Hardened Global Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidImageUrl(url) {
+      return url is string &&
+        url.size() <= 500 &&
+        url.matches('^(|/src/assets/images/[a-zA-Z0-9_\\-\\.]+\\.(jpg|jpeg|png|webp)|https://[^\\s]+)$');
+    }
+
+    function isValidColorTone(tone) {
+      return tone is string &&
+        tone.size() >= 1 &&
+        tone.size() <= 16 &&
+        tone in ['slate', 'emerald', 'amber', 'rose', 'sky', 'stone'];
+    }
+
+    function isValidOrderStatus(status) {
+      return status is string &&
+        status.size() >= 1 &&
+        status.size() <= 16 &&
+        status in ['draft', 'ordered', 'completed'];
+    }
+
+    function isValidIsoDate(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (called on BOTH create and update)
+    // -------------------------------------------------------------------------
+    function isValidUserMeta(data) {
+      return data.keys().hasAll(['ownerId', 'seeded', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'seeded', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.seeded is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'description', 'imageUrl', 'colorTone', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'description', 'imageUrl', 'colorTone', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.description is string && data.description.size() <= 160 &&
+        isValidImageUrl(data.imageUrl) &&
+        isValidColorTone(data.colorTone) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll(['ownerId', 'categoryId', 'name', 'unit', 'defaultQty', 'note', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'categoryId', 'name', 'unit', 'defaultQty', 'note', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.categoryId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+        data.defaultQty is number && data.defaultQty > 0 && data.defaultQty <= 10000 &&
+        data.note is string && data.note.size() <= 160 &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['ownerId', 'orderDate', 'title', 'status', 'note', 'totalItems', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'orderDate', 'title', 'status', 'note', 'totalItems', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        isValidIsoDate(data.orderDate) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        isValidOrderStatus(data.status) &&
+        data.note is string && data.note.size() <= 300 &&
+        data.totalItems is number && data.totalItems >= 0 && data.totalItems <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderLine(data) {
+      return data.keys().hasAll(['ownerId', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'checked', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'checked', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.itemId) &&
+        data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
+        isValidId(data.categoryId) &&
+        data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+        data.qty is number && data.qty > 0 && data.qty <= 10000 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+        data.note is string && data.note.size() <= 160 &&
+        data.checked is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function ownsCategory(categoryId) {
+      return exists(/databases/$(database)/documents/categories/$(categoryId)) &&
+        get(/databases/$(database)/documents/categories/$(categoryId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsCategoryAfter(categoryId) {
+      return existsAfter(/databases/$(database)/documents/categories/$(categoryId)) &&
+        getAfter(/databases/$(database)/documents/categories/$(categoryId)).data.ownerId == request.auth.uid;
+    }
+
+    function parentOrder(orderId) {
+      return get(/databases/$(database)/documents/orders/$(orderId)).data;
+    }
+
+    function parentOrderAfter(orderId) {
+      return getAfter(/databases/$(database)/documents/orders/$(orderId)).data;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: userMeta/{userId}
+    // -------------------------------------------------------------------------
+    match /userMeta/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserMeta(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserMeta(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt']);
+      allow delete: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        existing().ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: categories/{categoryId}
+    // -------------------------------------------------------------------------
+    match /categories/{categoryId} {
+      allow get: if isSignedIn() && isValidId(categoryId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Edit category details
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'imageUrl', 'colorTone', 'updatedAt']) ||
+          // Action: Reorder category
+          incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(categoryId) && existing().ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: items/{itemId}
+    // -------------------------------------------------------------------------
+    match /items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() &&
+        isValidId(itemId) &&
+        isValidItem(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        ownsCategoryAfter(incoming().categoryId);
+      allow update: if isVerified() &&
+        isValidId(itemId) &&
+        isValidItem(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Edit item details or move category
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'name', 'unit', 'defaultQty', 'note', 'updatedAt']) &&
+            (incoming().categoryId == existing().categoryId || ownsCategory(incoming().categoryId))
+          ) ||
+          // Action: Reorder item
+          incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(itemId) && existing().ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: orders/{orderId}
+    // -------------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().status in ['draft', 'ordered'] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status != 'completed' &&
+        (
+          // Action: Edit order details
+          incoming().diff(existing()).affectedKeys().hasOnly(['orderDate', 'title', 'note', 'totalItems', 'updatedAt']) ||
+          // Action: Advance order status (draft -> ordered -> completed)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            (
+              (existing().status == 'draft' && incoming().status in ['ordered', 'completed']) ||
+              (existing().status == 'ordered' && incoming().status in ['draft', 'completed'])
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(orderId) && existing().ownerId == request.auth.uid;
+
+      // -----------------------------------------------------------------------
+      // Subcollection: orders/{orderId}/lines/{lineId} (Master Gate)
+      // -----------------------------------------------------------------------
+      match /lines/{lineId} {
+        allow get: if isSignedIn() &&
+          isValidId(orderId) &&
+          isValidId(lineId) &&
+          existing().ownerId == request.auth.uid &&
+          parentOrder(orderId).ownerId == request.auth.uid;
+        allow list: if isSignedIn() &&
+          isValidId(orderId) &&
+          existing().ownerId == request.auth.uid;
+        allow create: if isVerified() &&
+          isValidId(orderId) &&
+          isValidId(lineId) &&
+          isValidOrderLine(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/orders/$(orderId)) &&
+          parentOrderAfter(orderId).ownerId == request.auth.uid &&
+          parentOrderAfter(orderId).status != 'completed';
+        allow update: if isVerified() &&
+          isValidId(orderId) &&
+          isValidId(lineId) &&
+          isValidOrderLine(incoming()) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          parentOrder(orderId).ownerId == request.auth.uid &&
+          parentOrder(orderId).status != 'completed' &&
+          (
+            // Action: Toggle market checklist checked state
+            incoming().diff(existing()).affectedKeys().hasOnly(['checked', 'updatedAt']) ||
+            // Action: Update line quantity or note
+            incoming().diff(existing()).affectedKeys().hasOnly(['qty', 'note', 'updatedAt'])
+          );
+        allow delete: if isVerified() &&
+          isValidId(orderId) &&
+          isValidId(lineId) &&
+          existing().ownerId == request.auth.uid &&
+          parentOrder(orderId).ownerId == request.auth.uid;
+      }
+    }
+  }
+}

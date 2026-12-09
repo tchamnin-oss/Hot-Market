@@ -1,0 +1,6 @@
+{
+  "name": "สั่งตลาดครัว",
+  "description": "เว็บแอปเลือกวัตถุดิบและจัดทำใบสั่งตลาดประจำวันสำหรับงานครัว แยกหมวดหมู่พร้อมภาพประกอบ เพิ่ม ลบ แก้ไขหมวดหมู่และรายการสินค้าได้ง่าย",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,290 @@
+{
+  "entities": {
+    "UserMeta": {
+      "title": "UserMeta",
+      "description": "Tracks one-time starter catalog initialization state for a signed-in user (no PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Whether default categories have been initialized."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "seeded", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Kitchen ingredient category with cover image and display order.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who owns this category."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the category."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Short description of items in this category."
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "pattern": "^(|/src/assets/images/[a-zA-Z0-9_\\-\\.]+\\.(jpg|jpeg|png|webp)|https://[^\\s]+)$",
+          "description": "Local bundled image path or https URL."
+        },
+        "colorTone": {
+          "type": "string",
+          "enum": ["slate", "emerald", "amber", "rose", "sky", "stone"],
+          "description": "Fallback gradient tone when image is unavailable."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Zero-based display order index (0 to 1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "name", "description", "imageUrl", "colorTone", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Item": {
+      "title": "Item",
+      "description": "Ingredient or kitchen supply belonging to a category.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who owns this item."
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Reference ID to the parent Category document."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Ingredient or supply name."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Unit of measure (e.g. กก., แพ็ค, ถุง, ขวด)."
+        },
+        "defaultQty": {
+          "type": "number",
+          "description": "Default quantity added on single tap (> 0 and <= 10000)."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Optional purchasing note (e.g. brand or freshness tip)."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display order index within category (0 to 10000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "categoryId", "name", "unit", "defaultQty", "note", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Saved daily kitchen market order header document.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who created this order."
+        },
+        "orderDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO date YYYY-MM-DD for the market run."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Short label for the market order."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "ordered", "completed"],
+          "description": "Workflow state; completed is terminal."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Optional overall order note."
+        },
+        "totalItems": {
+          "type": "number",
+          "description": "Number of line items in the subcollection (0 to 500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "orderDate", "title", "status", "note", "totalItems", "createdAt", "updatedAt"]
+    },
+    "OrderLine": {
+      "title": "OrderLine",
+      "description": "Individual ingredient line item stored in orders/{orderId}/lines subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who owns the parent order."
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Original catalog item ID."
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Snapshot of ingredient name at order time."
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Snapshot of category ID."
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Snapshot of category name at order time."
+        },
+        "qty": {
+          "type": "number",
+          "description": "Ordered quantity (> 0 and <= 10000)."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Unit of measure."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Optional line-level purchasing note."
+        },
+        "checked": {
+          "type": "boolean",
+          "description": "Whether the item has been bought/received."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "itemId", "itemName", "categoryId", "categoryName", "qty", "unit", "note", "checked", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/userMeta/{userId}": {
+      "schema": { "$ref": "#/entities/UserMeta" },
+      "description": "One-time seeding flag per authenticated user."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "User-owned kitchen ingredient categories."
+    },
+    "/items/{itemId}": {
+      "schema": { "$ref": "#/entities/Item" },
+      "description": "User-owned ingredient catalog items linked to categories."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Saved daily kitchen market orders."
+    },
+    "/orders/{orderId}/lines/{lineId}": {
+      "schema": { "$ref": "#/entities/OrderLine" },
+      "description": "Line items belonging to a specific daily market order."
+    }
+  }
+}
