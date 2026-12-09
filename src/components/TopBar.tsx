@@ -6,9 +6,6 @@ interface TopBarProps {
   onChangeTab: (tab: AppTab) => void;
   cartCount: number;
   historyCount: number;
-  teamName: string | null;
-  memberCount: number;
-  onOpenTeam: () => void;
   onOpenOrder: () => void;
 }
 
@@ -17,19 +14,12 @@ export function TopBar({
   onChangeTab,
   cartCount,
   historyCount,
-  teamName,
-  memberCount,
-  onOpenTeam,
   onOpenOrder,
 }: TopBarProps) {
   const navItems: { id: AppTab; label: string }[] = [
     { id: 'order', label: 'สั่งตลาด' },
     { id: 'history', label: historyCount > 0 ? `ประวัติ (${historyCount})` : 'ประวัติใบสั่ง' },
   ];
-
-  const teamLabel = teamName
-    ? `ทีม: ${teamName}${memberCount > 1 ? ` (${memberCount})` : ''}`
-    : 'ใช้ร่วมกันในทีม';
 
   return (
     <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-zinc-200">
@@ -68,17 +58,6 @@ export function TopBar({
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={onOpenTeam}
-            className={`py-2 text-sm font-medium whitespace-nowrap shrink-0 max-w-[160px] truncate transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-800 rounded tabular-nums ${
-              teamName
-                ? 'text-emerald-800 hover:text-emerald-950 font-semibold'
-                : 'text-zinc-500 hover:text-zinc-900'
-            }`}
-          >
-            {teamLabel}
-          </button>
         </nav>
 
         {/* Zone 3: 1 primary action */}
