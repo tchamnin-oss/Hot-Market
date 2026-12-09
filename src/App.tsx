@@ -817,7 +817,7 @@ export default function App() {
     if (cartLines.length === 0) return;
     const text = buildLineOrderMessage({
       orderDate,
-      title: 'ใบสั่งตลาด ครัวร้อน',
+      title: 'ใบสั่งตลาด Market-Hot',
       orderNote,
       lines: cartLines,
       categories,
@@ -1064,7 +1064,7 @@ export default function App() {
                 onSaveOrder={handleSaveOrder}
                 onSaveImage={() =>
                   handleExportImage({
-                    title: 'ใบสั่งตลาด ครัวร้อน',
+                    title: 'ใบสั่งตลาด Market-Hot',
                     orderDate,
                     orderNote,
                     lines: cartLines,
@@ -1072,7 +1072,7 @@ export default function App() {
                 }
                 onPrint={() =>
                   triggerPrint({
-                    title: 'ใบสั่งตลาด ครัวร้อน',
+                    title: 'ใบสั่งตลาด Market-Hot',
                     orderDate,
                     orderNote,
                     lines: cartLines,
@@ -1168,7 +1168,7 @@ export default function App() {
               onSaveOrder={handleSaveOrder}
               onSaveImage={() =>
                 handleExportImage({
-                  title: 'ใบสั่งตลาด ครัวร้อน',
+                  title: 'ใบสั่งตลาด Market-Hot',
                   orderDate,
                   orderNote,
                   lines: cartLines,
@@ -1176,7 +1176,7 @@ export default function App() {
               }
               onPrint={() =>
                 triggerPrint({
-                  title: 'ใบสั่งตลาด ครัวร้อน',
+                  title: 'ใบสั่งตลาด Market-Hot',
                   orderDate,
                   orderNote,
                   lines: cartLines,

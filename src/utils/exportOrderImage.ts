@@ -257,7 +257,7 @@ export async function exportOrderAsImage(params: {
   ctx.font = `600 22px ${displayFont}`;
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
-  ctx.fillText('ครัวร้อน', PAD_X, 38);
+  ctx.fillText('Market-Hot', PAD_X, 38);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `700 42px ${displayFont}`;
@@ -442,7 +442,7 @@ export async function exportOrderAsImage(params: {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#71717A';
   ctx.font = `400 18px ${bodyFont}`;
-  ctx.fillText('ครัวร้อน · ใบสั่งตลาดประจำวัน', PAD_X, TOTAL_H - FOOTER_H / 2);
+  ctx.fillText('Market-Hot · ใบสั่งตลาดประจำวัน', PAD_X, TOTAL_H - FOOTER_H / 2);
 
   ctx.textAlign = 'right';
   ctx.fillText(`สร้างรูปเมื่อ ${nowStr}`, WIDTH - PAD_X, TOTAL_H - FOOTER_H / 2);
@@ -451,7 +451,7 @@ export async function exportOrderAsImage(params: {
   const safeDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(params.orderDate)
     ? params.orderDate
     : 'today';
-  const fileName = `kruaron-order-${safeDate}.png`;
+  const fileName = `market-hot-order-${safeDate}.png`;
 
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob((b) => resolve(b), 'image/png', 1.0),

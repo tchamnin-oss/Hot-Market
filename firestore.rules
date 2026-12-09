@@ -200,8 +200,13 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) &&
           isAppWorkspace(workspaceId) &&
           isValidId(itemId) &&
-          isAppWorkspace(existing().workspaceId) &&
-          isAppWorkspace(parentWorkspace(workspaceId).workspaceId);
+          (
+            resource == null ||
+            (
+              isAppWorkspace(existing().workspaceId) &&
+              isAppWorkspace(parentWorkspace(workspaceId).workspaceId)
+            )
+          );
         allow list: if isValidId(workspaceId) &&
           isAppWorkspace(workspaceId) &&
           isAppWorkspace(existing().workspaceId);
@@ -237,7 +242,7 @@ service cloud.firestore {
     // Collection: categories/{categoryId}
     // -------------------------------------------------------------------------
     match /categories/{categoryId} {
-      allow get: if isValidId(categoryId) && isAppWorkspace(existing().workspaceId);
+      allow get: if isValidId(categoryId) && (resource == null || isAppWorkspace(existing().workspaceId));
       allow list: if isAppWorkspace(existing().workspaceId);
       allow create: if isValidId(categoryId) &&
         isValidCategory(incoming()) &&
@@ -260,7 +265,7 @@ service cloud.firestore {
     // Collection: items/{itemId}
     // -------------------------------------------------------------------------
     match /items/{itemId} {
-      allow get: if isValidId(itemId) && isAppWorkspace(existing().workspaceId);
+      allow get: if isValidId(itemId) && (resource == null || isAppWorkspace(existing().workspaceId));
       allow list: if isAppWorkspace(existing().workspaceId);
       allow create: if isValidId(itemId) &&
         isValidItem(incoming()) &&
@@ -287,7 +292,7 @@ service cloud.firestore {
     // Collection: orders/{orderId}
     // -------------------------------------------------------------------------
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && isAppWorkspace(existing().workspaceId);
+      allow get: if isValidId(orderId) && (resource == null || isAppWorkspace(existing().workspaceId));
       allow list: if isAppWorkspace(existing().workspaceId);
       allow create: if isValidId(orderId) &&
         isValidOrder(incoming()) &&
@@ -319,8 +324,13 @@ service cloud.firestore {
       match /lines/{lineId} {
         allow get: if isValidId(orderId) &&
           isValidId(lineId) &&
-          isAppWorkspace(existing().workspaceId) &&
-          isAppWorkspace(parentOrder(orderId).workspaceId);
+          (
+            resource == null ||
+            (
+              isAppWorkspace(existing().workspaceId) &&
+              isAppWorkspace(parentOrder(orderId).workspaceId)
+            )
+          );
         allow list: if isValidId(orderId) &&
           isAppWorkspace(existing().workspaceId);
         allow create: if isValidId(orderId) &&

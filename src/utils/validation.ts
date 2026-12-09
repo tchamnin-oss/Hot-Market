@@ -111,7 +111,7 @@ export function buildLineOrderMessage(opts: {
   categories: Category[];
 }): string {
   const sections = groupLinesByCategory(opts.lines, opts.categories);
-  const heading = opts.title?.trim() || 'ใบสั่งตลาด ครัวร้อน';
+  const heading = opts.title?.trim() || 'ใบสั่งตลาด Market-Hot';
   const rows: string[] = [
     `${heading} (${formatThaiDate(opts.orderDate)})`,
     `รวม ${opts.lines.length} รายการ`,

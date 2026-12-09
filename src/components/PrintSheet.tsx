@@ -22,7 +22,7 @@ export function PrintSheet({
     <div className="print-only hidden p-8 text-black bg-white">
       <div className="border-b-2 border-black pb-4 mb-6 flex items-end justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold">{title || 'ใบสั่งตลาด ครัวร้อน'}</h1>
+          <h1 className="font-display text-2xl font-bold">{title || 'ใบสั่งตลาด Market-Hot'}</h1>
           <p className="text-sm mt-1">วันที่สั่งซื้อ: {formatThaiDate(orderDate)}</p>
           {orderNote.trim() && <p className="text-sm mt-1">หมายเหตุ: {orderNote.trim()}</p>}
         </div>

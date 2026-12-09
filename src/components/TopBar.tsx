@@ -30,7 +30,7 @@ export function TopBar({
           onClick={() => onChangeTab('order')}
           className="font-display text-lg sm:text-xl font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-800 rounded"
         >
-          ครัวร้อน
+          Market-Hot
         </button>
 
         {/* Zone 2: Clean single-line text navigation links */}
