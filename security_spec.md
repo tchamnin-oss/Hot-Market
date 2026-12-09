@@ -1,25 +1,32 @@
-# Security Specification — ครัวร้อน (Team Collaboration)
+# Security Specification — ครัวร้อน (No-Login Firebase Workspace)
 
-## 1. Data Invariants
-1. **Master Gate Membership**: All team subcollections (`members`, `categories`, `items`, `cartLines`, `orders`, `orders/{orderId}/lines`) require the caller to exist as a verified member in `/teams/{teamId}/members/{request.auth.uid}`.
-2. **Email Verification**: All mutations (`create`, `update`, `delete`) across all collections require `request.auth.token.email_verified == true`.
-3. **Secret Invite Code Gate**: Listing `/teams` and `/teamInvites` is strictly disabled (`allow list: if false`). Joining `/teams/{teamId}/members/{uid}` as `'member'` requires `incoming().joinedViaCode` to match the target team's secret `inviteCode`.
-4. **No PII in Shared Documents**: No email addresses, phone numbers, or street addresses are stored in Firestore (`userMeta`, `teams`, `members`, `cartLines`, `orders`). Only non-PII display names (`displayName` / `updatedByName`) and UIDs are persisted.
-5. **Identity Integrity**: Author/updater UID fields (`ownerId`, `userId`, `createdBy`, `updatedBy`) must match `request.auth.uid` on create, and `updatedBy` must match `request.auth.uid` on update while `createdBy`/`ownerId`/`userId` remain immutable.
-6. **Referential Integrity**: Creating an `Item` requires the target `categoryId` to exist (or be created atomically in the same batch) under `/teams/{teamId}/categories/{categoryId}`.
-7. **Terminal State Locking**: Once an `Order` reaches `status == 'completed'`, further updates to its header or lines are rejected.
-8. **Strict Server Timestamps & Unspecified Qty**: `createdAt == request.time` on create; `updatedAt == request.time` on create and update; `createdAt` is immutable on update. `CartLine.qty` and `OrderLine.qty` allow `0` (meaning unspecified quantity) up to `10000`.
+## 1. Architecture Note
+Per explicit user requirement (`ไม่ต้องใส่ระบบล็อคอิน`), this application operates without user sign-in against a dedicated kitchen workspace (`workspaceId = "krua_main"`). Because authentication is omitted, access control relies on strict schema validation, server-side timestamps, bounded payloads, referential integrity, terminal state locking, and zero PII storage.
 
-## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
-1. **Unauthenticated read/write**: Reading `/teams/team_1/categories/cat_1` with `auth == null`.
-2. **Unverified email write**: Creating a team or cart line with `email_verified: false`.
-3. **Unauthorized team join without invite code**: User B creates `/teams/team_1/members/user_b` with a guessed `joinedViaCode: "WRONG1"`.
-4. **Self-assigned owner privilege escalation**: User B joins `/teams/team_1/members/user_b` with `role: "owner"`.
-5. **Blanket team/invite enumeration**: Calling `list` on `/teams` or `/teamInvites` to scrape all teams or invite codes.
-6. **Cross-team read/write**: Non-member User C reads or writes `/teams/team_1/cartLines/item_1`.
-7. **Shadow/ghost field injection**: Creating `/teams/team_1/items/item_x` with extra field `isAdmin: true`.
-8. **ID poisoning**: Creating a document with a 200-char or special-character document ID (`../evil`).
-9. **Orphaned item creation**: Creating `/teams/team_1/items/item_x` referencing a nonexistent `categoryId`.
-10. **Base64 blob / XSS URL in imageUrl**: Creating a category with `imageUrl: "data:image/png;base64,..."` or `javascript:alert(1)`.
-11. **Immutable field tampering**: Updating `createdAt` or `createdBy` on an existing `/teams/team_1/orders/ord_1`.
-12. **Terminal state bypass**: Updating `title`, `note`, `status`, or line `checked` on an order whose existing `status` is `'completed'`.
+## 2. Data Invariants
+1. **Workspace Scoping**: Every document in `workspaceMeta`, `categories`, `items`, `orders`, `cartLines`, and `lines` must belong to the fixed workspace `"krua_main"`, and `workspaceId` is immutable after creation.
+2. **Master Gate Subcollections**:
+   - `workspaceMeta/{workspaceId}/cartLines/{itemId}` cannot be created, updated, or deleted unless the parent `workspaceMeta/{workspaceId}` exists (or is created in the same batch via `existsAfter`).
+   - `orders/{orderId}/lines/{lineId}` cannot be created unless the parent `orders/{orderId}` exists (or is created in the same batch via `existsAfter`) and is not `completed`.
+3. **Referential Integrity**: Every item in `items/{itemId}` must reference an existing category in `categories/{categoryId}` (`categoryExistsAfter` on create, `categoryExists` on reassignment).
+4. **No PII**: Zero personal identifiers (`email`, `phone`, `address`, `uid`) are stored in any collection.
+5. **Terminal State Locking**: Once an order reaches `status == "completed"`, neither the order nor its `lines` can be modified.
+6. **Temporal Integrity & Immutability**: `createdAt` and `updatedAt` must match `request.time` on creation; `createdAt` and `workspaceId` are immutable on update; `updatedAt` must match `request.time` on update.
+7. **Strict Validation & Size Bounds**:
+   - All document IDs match `^[a-zA-Z0-9_-]+$` (`<= 128` chars).
+   - `cartLines.qty` and `orders/.../lines.qty` allow `0..10000` (`0` = ไม่ระบุจำนวน).
+   - Every string field has explicit min/max length; keys are enforced via `keys().hasAll(...)` + `keys().hasOnly(...)` + `affectedKeys().hasOnly(...)`.
+
+## 3. Dirty Dozen Adversarial Payloads (All Must Fail Validation / Rules)
+1. **Ghost Field Injection**: `{ workspaceId: "krua_main", name: "หมูสับ", ..., isAdmin: true }` -> Rejected by `keys().hasOnly(...)`.
+2. **Cross-Workspace Spoof**: `{ workspaceId: "other_kitchen", ... }` -> Rejected by `workspaceId == "krua_main"`.
+3. **ID Poisoning**: Document ID `cat_../../admin` or >128 chars -> Rejected by `isValidId(...)`.
+4. **Oversized Note (DoW)**: `note` with 2,000 chars -> Rejected by `size() <= 160 / 300`.
+5. **Orphan Item Create**: Creating `items/{id}` with nonexistent `categoryId: "cat_ghost"` -> Rejected by `categoryExistsAfter(...)`.
+6. **Client-Forged Timestamp**: `createdAt: Timestamp(2020-01-01)` -> Rejected by `incoming().createdAt == request.time`.
+7. **Immortal Field Tampering**: Updating `orders/{id}` to alter `createdAt` or `workspaceId` -> Rejected by immutability checks.
+8. **Terminal State Bypass**: Updating `orders/{id}` or `lines/{id}` after `status == "completed"` -> Rejected by `existing().status != 'completed'`.
+9. **Invalid Status Creation**: Creating an order directly with `status: "completed"` -> Rejected by `incoming().status in ['draft', 'ordered']`.
+10. **Negative / Huge Qty**: `qty: -5` or `qty: 999999` -> Rejected by `qty >= 0 && qty <= 10000`.
+11. **XSS / Arbitrary URL**: `imageUrl: "javascript:alert(1)"` -> Rejected by `isValidImageUrl(...)` regex.
+12. **Unfiltered List Query**: `collection(db, "orders")` without `where("workspaceId", "==", "krua_main")` -> Rejected by `allow list` checking `existing().workspaceId == 'krua_main'`.

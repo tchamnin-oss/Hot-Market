@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { ShoppingBasket } from 'lucide-react';
 import {
   ALL_YOU_CAN_EAT_CATEGORY,
@@ -10,6 +11,28 @@ import {
   SEAFOOD_CATEGORY,
   SEAFOOD_DEFAULT_ITEMS,
 } from './data/defaults';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  WORKSPACE_ID,
+  changeFirebaseOrderStatus,
+  clearFirebaseCart,
+  deleteFirebaseCategory,
+  deleteFirebaseItem,
+  deleteFirebaseOrder,
+  ensureWorkspaceSeeded,
+  fetchFirebaseOrderLines,
+  removeFirebaseCartLine,
+  repeatFirebaseOrderToCart,
+  saveFirebaseCategory,
+  saveFirebaseItem,
+  saveFirebaseOrder,
+  timestampToMs,
+  toggleFirebaseOrderLineChecked,
+  updateFirebaseCartLineFields,
+  updateFirebaseDraftHeader,
+  updateFirebaseOrderLine,
+  upsertFirebaseCartLine,
+} from './services/firebaseStore';
 import type {
   AppTab,
   CartLine,
@@ -24,7 +47,6 @@ import {
   LIMITS,
   buildLineOrderMessage,
   formatThaiDate,
-  generateSafeId,
   getTodayIso,
   sanitizeOrderQty,
   sanitizeText,
@@ -66,6 +88,7 @@ export default function App() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
 
   // Toast feedback
   const [toast, setToast] = useState<string | null>(null);
@@ -79,31 +102,48 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Catalog & order history persisted locally (no login required)
-  const [categories, setCategories] = useState<Category[]>(() => {
-    let saved = loadLocal<Category[]>(LS_KEYS.CATEGORIES, DEFAULT_CATEGORIES);
+  // Initial local seed snapshot (also displayed briefly while Firebase connects)
+  const [seedFallback] = useState(() => {
+    let cats = loadLocal<Category[]>(LS_KEYS.CATEGORIES, DEFAULT_CATEGORIES);
+    let its = loadLocal<IngredientItem[]>(LS_KEYS.ITEMS, DEFAULT_ITEMS);
+    let crt = loadLocal<Record<string, CartLine>>(LS_KEYS.CART, {});
+    const ords = loadLocal<SavedOrder[]>(LS_KEYS.ORDERS, []);
+    const dt = loadLocal<string>(LS_KEYS.DATE, getTodayIso());
+    const nt = loadLocal<string>(LS_KEYS.NOTE, '');
+
     try {
       if (
         !localStorage.getItem(LS_KEYS.MIGRATED_SEAFOOD) &&
-        !saved.some(
+        !cats.some(
           (c) => c.id === SEAFOOD_CATEGORY.id || c.name.trim().toLowerCase() === 'seafood',
         )
       ) {
-        const next = [...saved];
+        const next = [...cats];
         const meatIdx = next.findIndex((c) => c.id === 'cat_meat' || c.name === 'เนื้อสัตว์');
         const insertAt = meatIdx >= 0 ? meatIdx + 1 : next.length;
         next.splice(insertAt, 0, SEAFOOD_CATEGORY);
-        saved = next.map((c, i) => ({ ...c, sortOrder: i }));
+        cats = next.map((c, i) => ({ ...c, sortOrder: i }));
+        if (!its.some((it) => it.categoryId === SEAFOOD_CATEGORY.id)) {
+          its = [...its, ...SEAFOOD_DEFAULT_ITEMS];
+        }
       }
       if (!localStorage.getItem(LS_KEYS.MIGRATED_ARAB)) {
-        saved = saved.map((c) =>
+        cats = cats.map((c) =>
           c.name.trim().toLowerCase() === 'arub' ? { ...c, name: 'Arab' } : c,
         );
+        const nextCart: Record<string, CartLine> = {};
+        for (const [k, v] of Object.entries(crt)) {
+          nextCart[k] =
+            v.categoryName.trim().toLowerCase() === 'arub'
+              ? { ...v, categoryName: 'Arab' }
+              : v;
+        }
+        crt = nextCart;
       }
       if (!localStorage.getItem(LS_KEYS.MIGRATED_DAIRY_AYCE)) {
         const toInsert: Category[] = [];
         if (
-          !saved.some(
+          !cats.some(
             (c) =>
               c.id === DAIRY_PRODUCT_CATEGORY.id ||
               c.name.trim().toLowerCase() === 'dairy product',
@@ -112,7 +152,7 @@ export default function App() {
           toInsert.push(DAIRY_PRODUCT_CATEGORY);
         }
         if (
-          !saved.some(
+          !cats.some(
             (c) =>
               c.id === ALL_YOU_CAN_EAT_CATEGORY.id ||
               c.name.trim().toLowerCase() === 'all you can eat',
@@ -121,81 +161,68 @@ export default function App() {
           toInsert.push(ALL_YOU_CAN_EAT_CATEGORY);
         }
         if (toInsert.length > 0) {
-          const next = [...saved];
+          const next = [...cats];
           const othersIdx = next.findIndex(
             (c) => c.id === 'cat_others' || c.name.trim() === 'อื่นๆ',
           );
           const insertAt = othersIdx >= 0 ? othersIdx : next.length;
           next.splice(insertAt, 0, ...toInsert);
-          saved = next.map((c, i) => ({ ...c, sortOrder: i }));
+          cats = next.map((c, i) => ({ ...c, sortOrder: i }));
         }
-      }
-    } catch {
-      // ignore
-    }
-    return saved;
-  });
-
-  const [items, setItems] = useState<IngredientItem[]>(() => {
-    let saved = loadLocal<IngredientItem[]>(LS_KEYS.ITEMS, DEFAULT_ITEMS);
-    try {
-      if (!localStorage.getItem(LS_KEYS.MIGRATED_SEAFOOD)) {
-        localStorage.setItem(LS_KEYS.MIGRATED_SEAFOOD, '1');
-        const hasSeafoodItems = saved.some((it) => it.categoryId === SEAFOOD_CATEGORY.id);
-        if (!hasSeafoodItems) {
-          saved = [...saved, ...SEAFOOD_DEFAULT_ITEMS];
-        }
-      }
-      if (!localStorage.getItem(LS_KEYS.MIGRATED_DAIRY_AYCE)) {
-        localStorage.setItem(LS_KEYS.MIGRATED_DAIRY_AYCE, '1');
         const additions: IngredientItem[] = [];
-        if (!saved.some((it) => it.categoryId === DAIRY_PRODUCT_CATEGORY.id)) {
+        if (!its.some((it) => it.categoryId === DAIRY_PRODUCT_CATEGORY.id)) {
           additions.push(...DAIRY_PRODUCT_DEFAULT_ITEMS);
         }
-        if (!saved.some((it) => it.categoryId === ALL_YOU_CAN_EAT_CATEGORY.id)) {
+        if (!its.some((it) => it.categoryId === ALL_YOU_CAN_EAT_CATEGORY.id)) {
           additions.push(...ALL_YOU_CAN_EAT_DEFAULT_ITEMS);
         }
         if (additions.length > 0) {
-          saved = [...saved, ...additions];
+          its = [...its, ...additions];
         }
       }
     } catch {
       // ignore
     }
-    return saved;
+
+    return {
+      categories: cats,
+      items: its,
+      cart: crt,
+      orders: ords,
+      orderDate: dt,
+      orderNote: nt,
+    };
   });
 
-  const [orders, setOrders] = useState<SavedOrder[]>(() =>
-    loadLocal(LS_KEYS.ORDERS, []),
-  );
-
-  // Active daily order draft
-  const [cart, setCart] = useState<Record<string, CartLine>>(() => {
-    const saved = loadLocal<Record<string, CartLine>>(LS_KEYS.CART, {});
-    try {
-      if (!localStorage.getItem(LS_KEYS.MIGRATED_ARAB)) {
-        localStorage.setItem(LS_KEYS.MIGRATED_ARAB, '1');
-        const next: Record<string, CartLine> = {};
-        for (const [k, v] of Object.entries(saved)) {
-          next[k] =
-            v.categoryName.trim().toLowerCase() === 'arub'
-              ? { ...v, categoryName: 'Arab' }
-              : v;
-        }
-        return next;
-      }
-    } catch {
-      // ignore
-    }
-    return saved;
+  // Firebase synced state (no login required)
+  const [workspaceSeeded, setWorkspaceSeeded] = useState(false);
+  const [fbReadyFlags, setFbReadyFlags] = useState({
+    meta: false,
+    cats: false,
+    items: false,
+    cart: false,
+    orders: false,
   });
+  const [fbCategories, setFbCategories] = useState<Category[]>(seedFallback.categories);
+  const [fbItems, setFbItems] = useState<IngredientItem[]>(seedFallback.items);
+  const [fbCart, setFbCart] = useState<Record<string, CartLine>>(seedFallback.cart);
+  const [fbOrders, setFbOrders] = useState<SavedOrder[]>(seedFallback.orders);
+  const [fbOrderDate, setFbOrderDate] = useState<string>(seedFallback.orderDate);
+  const [fbOrderNote, setFbOrderNote] = useState<string>(seedFallback.orderNote);
+  const [loadedOrderLines, setLoadedOrderLines] = useState<Record<string, SavedOrderLine[]>>({});
+  const [loadingLinesFor, setLoadingLinesFor] = useState<string | null>(null);
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
 
-  const [orderDate, setOrderDate] = useState<string>(() =>
-    loadLocal(LS_KEYS.DATE, getTodayIso()),
-  );
-  const [orderNote, setOrderNote] = useState<string>(() =>
-    loadLocal(LS_KEYS.NOTE, ''),
-  );
+  // Optimistic / debounced draft overrides while typing
+  const [draftOrderNote, setDraftOrderNote] = useState<string | null>(null);
+  const [draftLineNotes, setDraftLineNotes] = useState<Record<string, string>>({});
+  const [draftLineQtys, setDraftLineQtys] = useState<Record<string, number>>({});
+  const orderNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lineNoteTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const lineQtyTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const autoFetchedOrderIdsRef = useRef<Set<string>>(new Set());
+
+  // UI operation flags
   const [copied, setCopied] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
   const [exportingImage, setExportingImage] = useState(false);
@@ -215,66 +242,349 @@ export default function App() {
     lines: CartLine[];
   } | null>(null);
 
-  // Persist to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.CATEGORIES, JSON.stringify(categories));
-    } catch {
-      // ignore storage quota errors
+  const clearPendingDraftTimers = useCallback(() => {
+    if (orderNoteTimerRef.current) {
+      clearTimeout(orderNoteTimerRef.current);
+      orderNoteTimerRef.current = null;
     }
-  }, [categories]);
+    for (const key of Object.keys(lineNoteTimersRef.current)) {
+      clearTimeout(lineNoteTimersRef.current[key]);
+      delete lineNoteTimersRef.current[key];
+    }
+    for (const key of Object.keys(lineQtyTimersRef.current)) {
+      clearTimeout(lineQtyTimersRef.current[key]);
+      delete lineQtyTimersRef.current[key];
+    }
+    setDraftOrderNote(null);
+    setDraftLineNotes({});
+    setDraftLineQtys({});
+  }, []);
 
+  // Seed Firestore workspace on startup if not yet initialized
   useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.ITEMS, JSON.stringify(items));
-    } catch {
-      // ignore
-    }
-  }, [items]);
+    let cancelled = false;
+    ensureWorkspaceSeeded(seedFallback)
+      .then(() => {
+        if (!cancelled) {
+          setWorkspaceSeeded(true);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setFatalError(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.ORDERS, JSON.stringify(orders));
-    } catch {
-      // ignore
-    }
-  }, [orders]);
+    return () => {
+      cancelled = true;
+    };
+  }, [seedFallback]);
 
+  // Attach real-time Firestore listeners once workspace is ready
   useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.CART, JSON.stringify(cart));
-    } catch {
-      // ignore
-    }
-  }, [cart]);
+    if (!workspaceSeeded) return;
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.DATE, JSON.stringify(orderDate));
-    } catch {
-      // ignore
-    }
-  }, [orderDate]);
+    const unsubMeta = onSnapshot(
+      doc(db, 'workspaceMeta', WORKSPACE_ID),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (typeof data.activeOrderDate === 'string') {
+            setFbOrderDate(data.activeOrderDate);
+          }
+          if (typeof data.activeOrderNote === 'string') {
+            setFbOrderNote(data.activeOrderNote);
+            if (!orderNoteTimerRef.current) {
+              setDraftOrderNote(null);
+            }
+          }
+        }
+        setFbReadyFlags((prev) => ({ ...prev, meta: true }));
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.GET, `workspaceMeta/${WORKSPACE_ID}`);
+        } catch (wrapped) {
+          setFatalError(wrapped as Error);
+        }
+      },
+    );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.NOTE, JSON.stringify(orderNote));
-    } catch {
-      // ignore
+    const unsubCats = onSnapshot(
+      query(
+        collection(db, 'categories'),
+        where('workspaceId', '==', WORKSPACE_ID),
+        limit(100),
+      ),
+      (snap) => {
+        const list: Category[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              name: String(data.name ?? ''),
+              description: String(data.description ?? ''),
+              imageUrl: String(data.imageUrl ?? ''),
+              colorTone: (data.colorTone ?? 'slate') as ColorTone,
+              sortOrder: Number(data.sortOrder ?? 0),
+            };
+          })
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        setFbCategories(list);
+        setFbReadyFlags((prev) => ({ ...prev, cats: true }));
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'categories');
+        } catch (wrapped) {
+          setFatalError(wrapped as Error);
+        }
+      },
+    );
+
+    const unsubItems = onSnapshot(
+      query(collection(db, 'items'), where('workspaceId', '==', WORKSPACE_ID), limit(500)),
+      (snap) => {
+        const list: IngredientItem[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              categoryId: String(data.categoryId ?? ''),
+              name: String(data.name ?? ''),
+              unit: String(data.unit ?? 'กก.'),
+              defaultQty: Number(data.defaultQty ?? 1),
+              note: String(data.note ?? ''),
+              sortOrder: Number(data.sortOrder ?? 0),
+            };
+          })
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        setFbItems(list);
+        setFbReadyFlags((prev) => ({ ...prev, items: true }));
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'items');
+        } catch (wrapped) {
+          setFatalError(wrapped as Error);
+        }
+      },
+    );
+
+    const unsubCart = onSnapshot(
+      query(
+        collection(db, 'workspaceMeta', WORKSPACE_ID, 'cartLines'),
+        where('workspaceId', '==', WORKSPACE_ID),
+        limit(LIMITS.TOTAL_ITEMS_MAX),
+      ),
+      (snap) => {
+        const next: Record<string, CartLine> = {};
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          const itemId = String(data.itemId ?? d.id);
+          next[itemId] = {
+            itemId,
+            itemName: String(data.itemName ?? ''),
+            categoryId: String(data.categoryId ?? ''),
+            categoryName: String(data.categoryName ?? ''),
+            qty: Number(data.qty ?? 0),
+            unit: String(data.unit ?? ''),
+            note: String(data.note ?? ''),
+          };
+        });
+        setFbCart(next);
+        setFbReadyFlags((prev) => ({ ...prev, cart: true }));
+      },
+      (err) => {
+        try {
+          handleFirestoreError(
+            err,
+            OperationType.LIST,
+            `workspaceMeta/${WORKSPACE_ID}/cartLines`,
+          );
+        } catch (wrapped) {
+          setFatalError(wrapped as Error);
+        }
+      },
+    );
+
+    const unsubOrders = onSnapshot(
+      query(collection(db, 'orders'), where('workspaceId', '==', WORKSPACE_ID), limit(100)),
+      (snap) => {
+        const list: SavedOrder[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              orderDate: String(data.orderDate ?? ''),
+              title: String(data.title ?? ''),
+              status: (data.status ?? 'ordered') as OrderStatus,
+              note: String(data.note ?? ''),
+              totalItems: Number(data.totalItems ?? 0),
+              createdAtMs: timestampToMs(data.createdAt),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setFbOrders(list);
+        setFbReadyFlags((prev) => ({ ...prev, orders: true }));
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'orders');
+        } catch (wrapped) {
+          setFatalError(wrapped as Error);
+        }
+      },
+    );
+
+    return () => {
+      unsubMeta();
+      unsubCats();
+      unsubItems();
+      unsubCart();
+      unsubOrders();
+    };
+  }, [workspaceSeeded]);
+
+  const isFirebaseReady = Boolean(
+    workspaceSeeded &&
+      fbReadyFlags.meta &&
+      fbReadyFlags.cats &&
+      fbReadyFlags.items &&
+      fbReadyFlags.cart &&
+      fbReadyFlags.orders,
+  );
+
+  const categories = fbCategories;
+  const items = fbItems;
+  const orderDate = fbOrderDate;
+  const orderNote = draftOrderNote !== null ? draftOrderNote : fbOrderNote;
+
+  const cart = useMemo(() => {
+    const merged: Record<string, CartLine> = {};
+    for (const [id, line] of Object.entries(fbCart)) {
+      merged[id] = {
+        ...line,
+        qty: draftLineQtys[id] !== undefined ? draftLineQtys[id] : line.qty,
+        note: draftLineNotes[id] !== undefined ? draftLineNotes[id] : line.note,
+      };
     }
-  }, [orderNote]);
+    return merged;
+  }, [fbCart, draftLineQtys, draftLineNotes]);
+
+  const orders = useMemo(() => {
+    return fbOrders.map((o) =>
+      loadedOrderLines[o.id] ? { ...o, lines: loadedOrderLines[o.id] } : o,
+    );
+  }, [fbOrders, loadedOrderLines]);
 
   const cartLines = useMemo(() => Object.values(cart), [cart]);
 
   // Keep selectedCategoryId valid if a category is deleted
   useEffect(() => {
-    if (
-      selectedCategoryId &&
-      !categories.some((c) => c.id === selectedCategoryId)
-    ) {
+    if (selectedCategoryId && !categories.some((c) => c.id === selectedCategoryId)) {
       setSelectedCategoryId('');
     }
   }, [categories, selectedCategoryId]);
+
+  const handleLoadOrderLines = useCallback(
+    async (orderId: string) => {
+      if (!isFirebaseReady) return;
+      setLoadingLinesFor(orderId);
+      try {
+        const lines = await fetchFirebaseOrderLines(orderId);
+        setLoadedOrderLines((prev) => ({ ...prev, [orderId]: lines }));
+      } catch {
+        showToast('ไม่สามารถโหลดรายการสินค้าในใบสั่งนี้ได้');
+      } finally {
+        setLoadingLinesFor((prev) => (prev === orderId ? null : prev));
+      }
+    },
+    [isFirebaseReady, showToast],
+  );
+
+  // Real-time listener for currently expanded History order lines
+  useEffect(() => {
+    if (!isFirebaseReady || activeTab !== 'history' || !expandedOrderId) return;
+    if (!fbOrders.some((o) => o.id === expandedOrderId)) return;
+
+    const unsubLines = onSnapshot(
+      query(
+        collection(db, 'orders', expandedOrderId, 'lines'),
+        where('workspaceId', '==', WORKSPACE_ID),
+        limit(LIMITS.TOTAL_ITEMS_MAX),
+      ),
+      (snap) => {
+        const lines: SavedOrderLine[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            itemId: String(data.itemId ?? ''),
+            itemName: String(data.itemName ?? ''),
+            categoryId: String(data.categoryId ?? ''),
+            categoryName: String(data.categoryName ?? ''),
+            qty: Number(data.qty ?? 0),
+            unit: String(data.unit ?? ''),
+            note: String(data.note ?? ''),
+            checked: Boolean(data.checked),
+          };
+        });
+        setLoadedOrderLines((prev) => ({ ...prev, [expandedOrderId]: lines }));
+        setLoadingLinesFor((prev) => (prev === expandedOrderId ? null : prev));
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, `orders/${expandedOrderId}/lines`);
+        } catch (wrapped) {
+          setFatalError(wrapped as Error);
+        }
+      },
+    );
+
+    return () => unsubLines();
+  }, [isFirebaseReady, activeTab, expandedOrderId, fbOrders]);
+
+  // Auto-load lines for the first expanded order when entering History tab
+  useEffect(() => {
+    if (!isFirebaseReady || activeTab !== 'history' || orders.length === 0) return;
+    const first = orders[0];
+    if (!first.lines && !autoFetchedOrderIdsRef.current.has(first.id)) {
+      autoFetchedOrderIdsRef.current.add(first.id);
+      void handleLoadOrderLines(first.id);
+    }
+  }, [isFirebaseReady, activeTab, orders, handleLoadOrderLines]);
+
+  function ensureReadyOrWarn(): boolean {
+    if (!isFirebaseReady) {
+      showToast('กำลังเชื่อมต่อ Firebase กรุณารอสักครู่');
+      return false;
+    }
+    return true;
+  }
+
+  // Date & Note handlers
+  function handleChangeOrderDate(nextDate: string) {
+    if (!ensureReadyOrWarn()) return;
+    setFbOrderDate(nextDate);
+    void updateFirebaseDraftHeader({ activeOrderDate: nextDate }).catch(() => {
+      showToast('ไม่สามารถอัปเดตวันที่ได้');
+    });
+  }
+
+  function handleChangeOrderNote(nextNote: string) {
+    if (!ensureReadyOrWarn()) return;
+    const trimmed = nextNote.slice(0, LIMITS.ORDER_NOTE_MAX);
+    setDraftOrderNote(trimmed);
+    if (orderNoteTimerRef.current) {
+      clearTimeout(orderNoteTimerRef.current);
+    }
+    orderNoteTimerRef.current = setTimeout(() => {
+      orderNoteTimerRef.current = null;
+      void updateFirebaseDraftHeader({ activeOrderNote: trimmed }).catch(() => {
+        showToast('ไม่สามารถบันทึกหมายเหตุได้');
+      });
+    }, 650);
+  }
 
   // Category CRUD
   async function handleSaveCategory(data: {
@@ -283,66 +593,42 @@ export default function App() {
     imageUrl: string;
     colorTone: ColorTone;
   }) {
-    if (editingCategory) {
-      setCategories((prev) =>
-        prev.map((c) => (c.id === editingCategory.id ? { ...c, ...data } : c)),
-      );
-      setCart((prev) => {
-        const next = { ...prev };
-        for (const key of Object.keys(next)) {
-          if (next[key].categoryId === editingCategory.id) {
-            next[key] = { ...next[key], categoryName: data.name };
-          }
-        }
-        return next;
-      });
-      showToast(`บันทึกหมวดหมู่ "${data.name}" แล้ว`);
-    } else {
-      const nextSort =
-        categories.length > 0
-          ? Math.min(
-              Math.max(...categories.map((c) => c.sortOrder)) + 1,
-              LIMITS.SORT_ORDER_CAT_MAX,
-            )
-          : 0;
-      const newId = generateSafeId('cat');
-      setCategories((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
-      showToast(`เพิ่มหมวดหมู่ "${data.name}" แล้ว`);
-    }
+    if (!ensureReadyOrWarn()) return;
+    const nextSort =
+      categories.length > 0
+        ? Math.min(
+            Math.max(...categories.map((c) => c.sortOrder)) + 1,
+            LIMITS.SORT_ORDER_CAT_MAX,
+          )
+        : 0;
+    const affectedCartLineIds = editingCategory
+      ? Object.values(cart)
+          .filter((cl) => cl.categoryId === editingCategory.id)
+          .map((cl) => cl.itemId)
+      : [];
+    await saveFirebaseCategory(data, editingCategory, nextSort, affectedCartLineIds);
+    showToast(
+      editingCategory
+        ? `บันทึกหมวดหมู่ "${data.name}" แล้ว`
+        : `เพิ่มหมวดหมู่ "${data.name}" แล้ว`,
+    );
   }
 
   async function handleDeleteCategory(catId: string, moveItemsToCatId: string | null) {
+    if (!ensureReadyOrWarn()) return;
     const targetCatName =
       categories.find((c) => c.id === moveItemsToCatId)?.name ?? 'อื่นๆ';
-
-    setCategories((prev) => prev.filter((c) => c.id !== catId));
-    if (moveItemsToCatId) {
-      setItems((prev) =>
-        prev.map((it) =>
-          it.categoryId === catId ? { ...it, categoryId: moveItemsToCatId } : it,
-        ),
-      );
-    } else {
-      setItems((prev) => prev.filter((it) => it.categoryId !== catId));
-    }
-
-    setCart((prev) => {
-      const next = { ...prev };
-      for (const key of Object.keys(next)) {
-        if (next[key].categoryId === catId) {
-          if (moveItemsToCatId) {
-            next[key] = {
-              ...next[key],
-              categoryId: moveItemsToCatId,
-              categoryName: targetCatName,
-            };
-          } else {
-            delete next[key];
-          }
-        }
-      }
-      return next;
-    });
+    const affectedItems = items.filter((it) => it.categoryId === catId);
+    const affectedCartLineIds = Object.values(cart)
+      .filter((cl) => cl.categoryId === catId)
+      .map((cl) => cl.itemId);
+    await deleteFirebaseCategory(
+      catId,
+      moveItemsToCatId,
+      targetCatName,
+      affectedItems,
+      affectedCartLineIds,
+    );
     showToast('ลบหมวดหมู่เรียบร้อยแล้ว');
   }
 
@@ -354,40 +640,22 @@ export default function App() {
     defaultQty: number;
     note: string;
   }) {
+    if (!ensureReadyOrWarn()) return;
     const targetCatName =
       categories.find((c) => c.id === data.categoryId)?.name ?? 'อื่นๆ';
-
-    if (editingItem) {
-      setItems((prev) =>
-        prev.map((it) => (it.id === editingItem.id ? { ...it, ...data } : it)),
-      );
-      setCart((prev) => {
-        if (!prev[editingItem.id]) return prev;
-        return {
-          ...prev,
-          [editingItem.id]: {
-            ...prev[editingItem.id],
-            itemName: data.name,
-            categoryId: data.categoryId,
-            categoryName: targetCatName,
-            unit: data.unit,
-          },
-        };
-      });
-      showToast(`บันทึก "${data.name}" แล้ว`);
-    } else {
-      const catItems = items.filter((it) => it.categoryId === data.categoryId);
-      const nextSort =
-        catItems.length > 0
-          ? Math.min(
-              Math.max(...catItems.map((it) => it.sortOrder)) + 1,
-              LIMITS.SORT_ORDER_ITEM_MAX,
-            )
-          : 0;
-      const newId = generateSafeId('item');
-      setItems((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
-      showToast(`เพิ่ม "${data.name}" เรียบร้อยแล้ว`);
-    }
+    const catItems = items.filter((it) => it.categoryId === data.categoryId);
+    const nextSort =
+      catItems.length > 0
+        ? Math.min(
+            Math.max(...catItems.map((it) => it.sortOrder)) + 1,
+            LIMITS.SORT_ORDER_ITEM_MAX,
+          )
+        : 0;
+    const hasCartLine = Boolean(editingItem && cart[editingItem.id]);
+    await saveFirebaseItem(data, editingItem, nextSort, targetCatName, hasCartLine);
+    showToast(
+      editingItem ? `บันทึก "${data.name}" แล้ว` : `เพิ่ม "${data.name}" เรียบร้อยแล้ว`,
+    );
   }
 
   async function handleQuickAddItem(data: {
@@ -397,6 +665,7 @@ export default function App() {
     defaultQty: number;
     note: string;
   }) {
+    if (!ensureReadyOrWarn()) return;
     const catItems = items.filter((it) => it.categoryId === data.categoryId);
     const nextSort =
       catItems.length > 0
@@ -405,79 +674,124 @@ export default function App() {
             LIMITS.SORT_ORDER_ITEM_MAX,
           )
         : 0;
-    const newId = generateSafeId('item');
-    setItems((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
+    const targetCatName =
+      categories.find((c) => c.id === data.categoryId)?.name ?? 'อื่นๆ';
+    await saveFirebaseItem(data, null, nextSort, targetCatName, false);
     showToast(`เพิ่ม "${data.name}" เรียบร้อยแล้ว`);
   }
 
   async function handleDeleteItem(itemId: string) {
-    setItems((prev) => prev.filter((it) => it.id !== itemId));
-    setCart((prev) => {
-      if (!prev[itemId]) return prev;
-      const next = { ...prev };
-      delete next[itemId];
-      return next;
-    });
+    if (!ensureReadyOrWarn()) return;
+    await deleteFirebaseItem(itemId, Boolean(cart[itemId]));
     showToast('ลบรายการสินค้าแล้ว');
   }
 
   // Cart handlers
   function handleSetItemQty(item: IngredientItem, nextQty: number) {
+    if (!ensureReadyOrWarn()) return;
     const safeQty = sanitizeOrderQty(nextQty);
     const catName =
       categories.find((c) => c.id === item.categoryId)?.name ?? 'อื่นๆ';
-    setCart((prev) => {
-      const existing = prev[item.id];
-      return {
-        ...prev,
-        [item.id]: {
-          itemId: item.id,
-          itemName: item.name,
-          categoryId: item.categoryId,
-          categoryName: catName,
-          qty: safeQty,
-          unit: item.unit,
-          note: existing ? existing.note : item.note || '',
-        },
-      };
-    });
+    const existing = cart[item.id];
+    const nextLine: CartLine = {
+      itemId: item.id,
+      itemName: item.name,
+      categoryId: item.categoryId,
+      categoryName: catName,
+      qty: safeQty,
+      unit: item.unit,
+      note: existing ? existing.note : item.note || '',
+    };
+
+    if (lineQtyTimersRef.current[item.id]) {
+      clearTimeout(lineQtyTimersRef.current[item.id]);
+      delete lineQtyTimersRef.current[item.id];
+    }
+    setDraftLineQtys((prev) => ({ ...prev, [item.id]: safeQty }));
+    void upsertFirebaseCartLine(nextLine)
+      .then(() => {
+        setDraftLineQtys((prev) => {
+          const copy = { ...prev };
+          delete copy[item.id];
+          return copy;
+        });
+      })
+      .catch(() => {
+        showToast('ไม่สามารถบันทึกจำนวนรายการได้');
+      });
   }
 
   function handleUpdateCartQty(itemId: string, nextQty: number) {
+    if (!ensureReadyOrWarn()) return;
     const safeQty = sanitizeOrderQty(nextQty);
-    setCart((prev) => {
-      const cur = prev[itemId];
-      if (!cur) return prev;
-      return {
-        ...prev,
-        [itemId]: { ...cur, qty: safeQty },
-      };
-    });
+    setDraftLineQtys((prev) => ({ ...prev, [itemId]: safeQty }));
+    if (lineQtyTimersRef.current[itemId]) {
+      clearTimeout(lineQtyTimersRef.current[itemId]);
+    }
+    lineQtyTimersRef.current[itemId] = setTimeout(() => {
+      delete lineQtyTimersRef.current[itemId];
+      void updateFirebaseCartLineFields(itemId, { qty: safeQty })
+        .then(() => {
+          setDraftLineQtys((prev) => {
+            const copy = { ...prev };
+            delete copy[itemId];
+            return copy;
+          });
+        })
+        .catch(() => {
+          showToast('ไม่สามารถอัปเดตจำนวนรายการได้');
+        });
+    }, 350);
   }
 
   function handleUpdateCartLineNote(itemId: string, note: string) {
-    setCart((prev) => {
-      const cur = prev[itemId];
-      if (!cur) return prev;
-      return {
-        ...prev,
-        [itemId]: { ...cur, note: note.slice(0, LIMITS.ITEM_NOTE_MAX) },
-      };
-    });
+    if (!ensureReadyOrWarn()) return;
+    const trimmed = note.slice(0, LIMITS.ITEM_NOTE_MAX);
+    setDraftLineNotes((prev) => ({ ...prev, [itemId]: trimmed }));
+    if (lineNoteTimersRef.current[itemId]) {
+      clearTimeout(lineNoteTimersRef.current[itemId]);
+    }
+    lineNoteTimersRef.current[itemId] = setTimeout(() => {
+      delete lineNoteTimersRef.current[itemId];
+      void updateFirebaseCartLineFields(itemId, { note: trimmed })
+        .then(() => {
+          setDraftLineNotes((prev) => {
+            const copy = { ...prev };
+            delete copy[itemId];
+            return copy;
+          });
+        })
+        .catch(() => {
+          showToast('ไม่สามารถบันทึกหมายเหตุรายการได้');
+        });
+    }, 650);
   }
 
   function handleRemoveCartLine(itemId: string) {
-    setCart((prev) => {
-      const next = { ...prev };
-      delete next[itemId];
-      return next;
+    if (!ensureReadyOrWarn()) return;
+    if (lineQtyTimersRef.current[itemId]) {
+      clearTimeout(lineQtyTimersRef.current[itemId]);
+      delete lineQtyTimersRef.current[itemId];
+    }
+    if (lineNoteTimersRef.current[itemId]) {
+      clearTimeout(lineNoteTimersRef.current[itemId]);
+      delete lineNoteTimersRef.current[itemId];
+    }
+    void removeFirebaseCartLine(itemId).catch(() => {
+      showToast('ไม่สามารถลบรายการออกจากใบสั่งได้');
     });
   }
 
   function handleClearCart() {
-    setCart({});
-    setOrderNote('');
-    showToast('ล้างใบสั่งตลาดแล้ว');
+    if (!ensureReadyOrWarn()) return;
+    clearPendingDraftTimers();
+    void clearFirebaseCart(Object.keys(fbCart))
+      .then(() => {
+        showToast('ล้างใบสั่งตลาดแล้ว');
+      })
+      .catch(() => {
+        showToast('ไม่สามารถล้างใบสั่งตลาดได้');
+      });
   }
 
   // Copy & Print
@@ -549,10 +863,9 @@ export default function App() {
 
   // Save current cart to History
   async function handleSaveOrder() {
-    if (cartLines.length === 0 || savingOrder) return;
+    if (cartLines.length === 0 || savingOrder || !ensureReadyOrWarn()) return;
     setSavingOrder(true);
     try {
-      const orderId = generateSafeId('ord');
       const cleanDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(orderDate)
         ? orderDate
         : getTodayIso();
@@ -563,83 +876,110 @@ export default function App() {
       const cleanNote = sanitizeText(orderNote, LIMITS.ORDER_NOTE_MAX);
       const boundedLines = cartLines.slice(0, LIMITS.TOTAL_ITEMS_MAX);
 
-      const saved: SavedOrder = {
-        id: orderId,
+      clearPendingDraftTimers();
+      const { orderId, lines } = await saveFirebaseOrder({
         orderDate: cleanDate,
         title,
-        status: 'ordered',
         note: cleanNote,
-        totalItems: boundedLines.length,
-        createdAtMs: Date.now(),
-        lines: boundedLines.map((l) => ({
-          ...l,
-          id: generateSafeId('ln'),
-          checked: false,
-        })),
-      };
-      setOrders((prev) => [saved, ...prev]);
-      setCart({});
-      setOrderNote('');
+        lines: boundedLines,
+      });
+      setLoadedOrderLines((prev) => ({ ...prev, [orderId]: lines }));
       setMobileCartOpen(false);
-      showToast('บันทึกใบสั่งตลาดลงประวัติแล้ว');
+      showToast('บันทึกใบสั่งตลาดลง Firebase แล้ว');
       setActiveTab('history');
+    } catch {
+      showToast('ไม่สามารถบันทึกใบสั่งตลาดได้ กรุณาลองใหม่อีกครั้ง');
     } finally {
       setSavingOrder(false);
     }
   }
 
   // History handlers
-  async function handleLoadOrderLines() {
-    // Lines are already stored inline in local history
-  }
-
   async function handleToggleLineChecked(
     orderId: string,
     lineId: string,
     checked: boolean,
   ) {
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId && o.lines
-          ? {
-              ...o,
-              lines: o.lines.map((l) => (l.id === lineId ? { ...l, checked } : l)),
-            }
-          : o,
-      ),
-    );
+    if (!ensureReadyOrWarn()) return;
+    setLoadedOrderLines((prev) => {
+      const list = prev[orderId];
+      if (!list) return prev;
+      return {
+        ...prev,
+        [orderId]: list.map((l) => (l.id === lineId ? { ...l, checked } : l)),
+      };
+    });
+    try {
+      await toggleFirebaseOrderLineChecked(orderId, lineId, checked);
+    } catch {
+      setLoadedOrderLines((prev) => {
+        const list = prev[orderId];
+        if (!list) return prev;
+        return {
+          ...prev,
+          [orderId]: list.map((l) => (l.id === lineId ? { ...l, checked: !checked } : l)),
+        };
+      });
+      showToast('ไม่สามารถอัปเดตสถานะรายการได้');
+    }
+  }
+
+  async function handleUpdateOrderLine(
+    orderId: string,
+    lineId: string,
+    fields: { qty?: number; note?: string },
+  ) {
+    if (!ensureReadyOrWarn()) return;
+    try {
+      await updateFirebaseOrderLine(orderId, lineId, fields);
+      showToast('บันทึกการแก้ไขรายการแล้ว');
+    } catch {
+      showToast('ไม่สามารถแก้ไขรายการได้');
+    }
   }
 
   async function handleChangeOrderStatus(orderId: string, status: OrderStatus) {
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, status } : o)),
-    );
-    showToast('อัปเดตสถานะใบสั่งแล้ว');
+    if (!ensureReadyOrWarn()) return;
+    try {
+      await changeFirebaseOrderStatus(orderId, status);
+      showToast('อัปเดตสถานะใบสั่งแล้ว');
+    } catch {
+      showToast('ไม่สามารถอัปเดตสถานะใบสั่งได้');
+    }
   }
 
   function handleRepeatOrder(order: SavedOrder, lines: SavedOrderLine[]) {
-    const nextCart: Record<string, CartLine> = {};
-    for (const l of lines) {
-      nextCart[l.itemId] = {
-        itemId: l.itemId,
-        itemName: l.itemName,
-        categoryId: l.categoryId,
-        categoryName: l.categoryName,
-        qty: l.qty,
-        unit: l.unit,
-        note: l.note,
-      };
-    }
-    setCart(nextCart);
-    setOrderDate(getTodayIso());
-    setOrderNote(order.note || '');
-    setActiveTab('order');
-    showToast(`โหลดรายการซ้ำ ${lines.length} รายการเข้าใบสั่งวันนี้แล้ว`);
+    if (!ensureReadyOrWarn()) return;
+    clearPendingDraftTimers();
+    const today = getTodayIso();
+    void repeatFirebaseOrderToCart(
+      Object.keys(fbCart),
+      lines,
+      today,
+      order.note || '',
+    )
+      .then(() => {
+        setActiveTab('order');
+        showToast(`โหลดรายการซ้ำ ${lines.length} รายการเข้าใบสั่งวันนี้แล้ว`);
+      })
+      .catch(() => {
+        showToast('ไม่สามารถโหลดรายการซ้ำได้');
+      });
   }
 
   async function handleDeleteOrder(orderId: string) {
-    setOrders((prev) => prev.filter((o) => o.id !== orderId));
-    showToast('ลบใบสั่งตลาดแล้ว');
+    if (!ensureReadyOrWarn()) return;
+    try {
+      await deleteFirebaseOrder(orderId);
+      setLoadedOrderLines((prev) => {
+        const copy = { ...prev };
+        delete copy[orderId];
+        return copy;
+      });
+      showToast('ลบใบสั่งตลาดแล้ว');
+    } catch {
+      showToast('ไม่สามารถลบใบสั่งตลาดได้');
+    }
   }
 
   function handleOpenOrderFromTopBar() {
@@ -649,6 +989,10 @@ export default function App() {
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
+  }
+
+  if (fatalError) {
+    throw fatalError;
   }
 
   return (
@@ -710,8 +1054,8 @@ export default function App() {
                 categories={categories}
                 orderDate={orderDate}
                 orderNote={orderNote}
-                onChangeDate={setOrderDate}
-                onChangeOrderNote={setOrderNote}
+                onChangeDate={handleChangeOrderDate}
+                onChangeOrderNote={handleChangeOrderNote}
                 onUpdateQty={handleUpdateCartQty}
                 onUpdateLineNote={handleUpdateCartLineNote}
                 onRemoveLine={handleRemoveCartLine}
@@ -744,9 +1088,11 @@ export default function App() {
           <HistoryView
             orders={orders}
             categories={categories}
-            loadingLinesFor={null}
+            loadingLinesFor={loadingLinesFor}
             onLoadOrderLines={handleLoadOrderLines}
+            onExpandedOrderChange={setExpandedOrderId}
             onToggleLineChecked={handleToggleLineChecked}
+            onUpdateOrderLine={handleUpdateOrderLine}
             onChangeStatus={handleChangeOrderStatus}
             onRepeatOrder={handleRepeatOrder}
             onCopyOrder={async (ord, lines) => {
@@ -812,8 +1158,8 @@ export default function App() {
               categories={categories}
               orderDate={orderDate}
               orderNote={orderNote}
-              onChangeDate={setOrderDate}
-              onChangeOrderNote={setOrderNote}
+              onChangeDate={handleChangeOrderDate}
+              onChangeOrderNote={handleChangeOrderNote}
               onUpdateQty={handleUpdateCartQty}
               onUpdateLineNote={handleUpdateCartLineNote}
               onRemoveLine={handleRemoveCartLine}

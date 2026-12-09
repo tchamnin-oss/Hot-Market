@@ -18,24 +18,12 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function isAppWorkspace(workspaceId) {
+      return workspaceId == 'krua_main';
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function isValidOptionalId(id) {
-      return id is string && id.size() <= 128 && id.matches('^(|[a-zA-Z0-9_\\-]+)$');
-    }
-
-    function isValidInviteCode(code) {
-      return code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
     }
 
     function isValidImageUrl(url) {
@@ -49,13 +37,6 @@ service cloud.firestore {
         tone.size() >= 1 &&
         tone.size() <= 16 &&
         tone in ['slate', 'emerald', 'amber', 'rose', 'sky', 'stone'];
-    }
-
-    function isValidMemberRole(role) {
-      return role is string &&
-        role.size() >= 1 &&
-        role.size() <= 16 &&
-        role in ['owner', 'member'];
     }
 
     function isValidOrderStatus(status) {
@@ -72,126 +53,25 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // Team Master Gate Helpers
-    // -------------------------------------------------------------------------
-    function isTeamMember(teamId) {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid));
-    }
-
-    function isTeamMemberAfter(teamId) {
-      return isSignedIn() &&
-        existsAfter(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid));
-    }
-
-    function isTeamOwner(teamId) {
-      return isTeamMember(teamId) &&
-        get(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.role == 'owner';
-    }
-
-    function teamDoc(teamId) {
-      return get(/databases/$(database)/documents/teams/$(teamId)).data;
-    }
-
-    function teamDocAfter(teamId) {
-      return getAfter(/databases/$(database)/documents/teams/$(teamId)).data;
-    }
-
-    function parentOrder(teamId, orderId) {
-      return get(/databases/$(database)/documents/teams/$(teamId)/orders/$(orderId)).data;
-    }
-
-    function parentOrderAfter(teamId, orderId) {
-      return getAfter(/databases/$(database)/documents/teams/$(teamId)/orders/$(orderId)).data;
-    }
-
-    // -------------------------------------------------------------------------
     // Validation Blueprints (called on BOTH create and update)
     // -------------------------------------------------------------------------
-    function isValidUserMeta(data) {
-      return data.keys().hasAll(['ownerId', 'activeTeamId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'activeTeamId', 'createdAt', 'updatedAt']) &&
-        isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
-        isValidOptionalId(data.activeTeamId) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidTeam(data) {
-      return data.keys().hasAll(['ownerId', 'name', 'inviteCode', 'activeOrderDate', 'activeOrderNote', 'updatedBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'name', 'inviteCode', 'activeOrderDate', 'activeOrderNote', 'updatedBy', 'createdAt', 'updatedAt']) &&
-        isValidId(data.ownerId) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
-        isValidInviteCode(data.inviteCode) &&
+    function isValidWorkspaceMeta(data) {
+      return data.keys().hasAll(['workspaceId', 'seeded', 'activeOrderDate', 'activeOrderNote', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'seeded', 'activeOrderDate', 'activeOrderNote', 'createdAt', 'updatedAt']) &&
+        isValidId(data.workspaceId) &&
+        isAppWorkspace(data.workspaceId) &&
+        data.seeded is bool &&
         isValidIsoDate(data.activeOrderDate) &&
         data.activeOrderNote is string && data.activeOrderNote.size() <= 300 &&
-        isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidTeamInvite(data) {
-      return data.keys().hasAll(['teamId', 'teamName', 'inviteCode', 'ownerId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['teamId', 'teamName', 'inviteCode', 'ownerId', 'createdAt', 'updatedAt']) &&
-        isValidId(data.teamId) &&
-        data.teamName is string && data.teamName.size() >= 1 && data.teamName.size() <= 60 &&
-        isValidInviteCode(data.inviteCode) &&
-        isValidId(data.ownerId) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidTeamMember(data) {
-      return data.keys().hasAll(['userId', 'displayName', 'role', 'joinedViaCode', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['userId', 'displayName', 'role', 'joinedViaCode', 'createdAt', 'updatedAt']) &&
-        isValidId(data.userId) &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
-        isValidMemberRole(data.role) &&
-        isValidInviteCode(data.joinedViaCode) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidCategory(data) {
-      return data.keys().hasAll(['createdBy', 'updatedBy', 'name', 'description', 'imageUrl', 'colorTone', 'sortOrder', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['createdBy', 'updatedBy', 'name', 'description', 'imageUrl', 'colorTone', 'sortOrder', 'createdAt', 'updatedAt']) &&
-        isValidId(data.createdBy) &&
-        isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
-        data.description is string && data.description.size() <= 160 &&
-        isValidImageUrl(data.imageUrl) &&
-        isValidColorTone(data.colorTone) &&
-        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidItem(data) {
-      return data.keys().hasAll(['createdBy', 'updatedBy', 'categoryId', 'name', 'unit', 'defaultQty', 'note', 'sortOrder', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['createdBy', 'updatedBy', 'categoryId', 'name', 'unit', 'defaultQty', 'note', 'sortOrder', 'createdAt', 'updatedAt']) &&
-        isValidId(data.createdBy) &&
-        isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
-        isValidId(data.categoryId) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
-        data.defaultQty is number && data.defaultQty > 0 && data.defaultQty <= 10000 &&
-        data.note is string && data.note.size() <= 160 &&
-        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidCartLine(data) {
-      return data.keys().hasAll(['createdBy', 'updatedBy', 'updatedByName', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['createdBy', 'updatedBy', 'updatedByName', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'createdAt', 'updatedAt']) &&
-        isValidId(data.createdBy) &&
-        isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
-        data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 60 &&
+      return data.keys().hasAll(['workspaceId', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'createdAt', 'updatedAt']) &&
+        isValidId(data.workspaceId) &&
+        isAppWorkspace(data.workspaceId) &&
         isValidId(data.itemId) &&
         data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
         isValidId(data.categoryId) &&
@@ -203,12 +83,40 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCategory(data) {
+      return data.keys().hasAll(['workspaceId', 'name', 'description', 'imageUrl', 'colorTone', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'name', 'description', 'imageUrl', 'colorTone', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        isValidId(data.workspaceId) &&
+        isAppWorkspace(data.workspaceId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.description is string && data.description.size() <= 160 &&
+        isValidImageUrl(data.imageUrl) &&
+        isValidColorTone(data.colorTone) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll(['workspaceId', 'categoryId', 'name', 'unit', 'defaultQty', 'note', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'categoryId', 'name', 'unit', 'defaultQty', 'note', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        isValidId(data.workspaceId) &&
+        isAppWorkspace(data.workspaceId) &&
+        isValidId(data.categoryId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+        data.defaultQty is number && data.defaultQty > 0 && data.defaultQty <= 10000 &&
+        data.note is string && data.note.size() <= 160 &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidOrder(data) {
-      return data.keys().hasAll(['createdBy', 'updatedBy', 'orderDate', 'title', 'status', 'note', 'totalItems', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['createdBy', 'updatedBy', 'orderDate', 'title', 'status', 'note', 'totalItems', 'createdAt', 'updatedAt']) &&
-        isValidId(data.createdBy) &&
-        isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
+      return data.keys().hasAll(['workspaceId', 'orderDate', 'title', 'status', 'note', 'totalItems', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'orderDate', 'title', 'status', 'note', 'totalItems', 'createdAt', 'updatedAt']) &&
+        isValidId(data.workspaceId) &&
+        isAppWorkspace(data.workspaceId) &&
         isValidIsoDate(data.orderDate) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
         isValidOrderStatus(data.status) &&
@@ -219,11 +127,10 @@ service cloud.firestore {
     }
 
     function isValidOrderLine(data) {
-      return data.keys().hasAll(['createdBy', 'updatedBy', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'checked', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['createdBy', 'updatedBy', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'checked', 'createdAt', 'updatedAt']) &&
-        isValidId(data.createdBy) &&
-        isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
+      return data.keys().hasAll(['workspaceId', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'checked', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'itemId', 'itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'checked', 'createdAt', 'updatedAt']) &&
+        isValidId(data.workspaceId) &&
+        isAppWorkspace(data.workspaceId) &&
         isValidId(data.itemId) &&
         data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
         isValidId(data.categoryId) &&
@@ -236,320 +143,211 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // -------------------------------------------------------------------------
-    // Collection: userMeta/{userId}
-    // -------------------------------------------------------------------------
-    match /userMeta/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
-      allow list: if false;
-      allow create: if isVerified() &&
-        isValidId(userId) &&
-        userId == request.auth.uid &&
-        isValidUserMeta(incoming()) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (incoming().activeTeamId == '' || isTeamMemberAfter(incoming().activeTeamId));
-      allow update: if isVerified() &&
-        isValidId(userId) &&
-        userId == request.auth.uid &&
-        isValidUserMeta(incoming()) &&
-        existing().ownerId == request.auth.uid &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'updatedAt']) &&
-        (incoming().activeTeamId == '' || isTeamMemberAfter(incoming().activeTeamId));
-      allow delete: if isVerified() &&
-        isValidId(userId) &&
-        userId == request.auth.uid &&
-        existing().ownerId == request.auth.uid;
+    function categoryBelongsToWorkspace(categoryId) {
+      return exists(/databases/$(database)/documents/categories/$(categoryId)) &&
+        isAppWorkspace(get(/databases/$(database)/documents/categories/$(categoryId)).data.workspaceId);
+    }
+
+    function categoryBelongsToWorkspaceAfter(categoryId) {
+      return existsAfter(/databases/$(database)/documents/categories/$(categoryId)) &&
+        isAppWorkspace(getAfter(/databases/$(database)/documents/categories/$(categoryId)).data.workspaceId);
+    }
+
+    function parentWorkspace(workspaceId) {
+      return get(/databases/$(database)/documents/workspaceMeta/$(workspaceId)).data;
+    }
+
+    function parentWorkspaceAfter(workspaceId) {
+      return getAfter(/databases/$(database)/documents/workspaceMeta/$(workspaceId)).data;
+    }
+
+    function parentOrder(orderId) {
+      return get(/databases/$(database)/documents/orders/$(orderId)).data;
+    }
+
+    function parentOrderAfter(orderId) {
+      return getAfter(/databases/$(database)/documents/orders/$(orderId)).data;
     }
 
     // -------------------------------------------------------------------------
-    // Collection: teamInvites/{inviteCode}
+    // Collection: workspaceMeta/{workspaceId}
     // -------------------------------------------------------------------------
-    match /teamInvites/{inviteCode} {
-      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+    match /workspaceMeta/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isAppWorkspace(workspaceId);
       allow list: if false;
-      allow create: if isVerified() &&
-        isValidInviteCode(inviteCode) &&
-        isValidTeamInvite(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
-        incoming().inviteCode == inviteCode &&
+      allow create: if isValidId(workspaceId) &&
+        isAppWorkspace(workspaceId) &&
+        isValidWorkspaceMeta(incoming()) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        existsAfter(/databases/$(database)/documents/teams/$(incoming().teamId)) &&
-        teamDocAfter(incoming().teamId).ownerId == request.auth.uid &&
-        teamDocAfter(incoming().teamId).inviteCode == inviteCode;
-      allow update: if isVerified() &&
-        isValidInviteCode(inviteCode) &&
-        isValidTeamInvite(incoming()) &&
-        existing().ownerId == request.auth.uid &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().teamId == existing().teamId &&
-        incoming().inviteCode == existing().inviteCode &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(workspaceId) &&
+        isAppWorkspace(workspaceId) &&
+        isValidWorkspaceMeta(incoming()) &&
+        isAppWorkspace(existing().workspaceId) &&
+        incoming().workspaceId == existing().workspaceId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['teamName', 'updatedAt']);
-      allow delete: if isVerified() &&
-        isValidInviteCode(inviteCode) &&
-        existing().ownerId == request.auth.uid;
-    }
-
-    // -------------------------------------------------------------------------
-    // Collection: teams/{teamId}
-    // -------------------------------------------------------------------------
-    match /teams/{teamId} {
-      allow get: if isSignedIn() && isValidId(teamId) && isTeamMember(teamId);
-      allow list: if false;
-      allow create: if isVerified() &&
-        isValidId(teamId) &&
-        isValidTeam(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        existsAfter(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)) &&
-        getAfter(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.role == 'owner' &&
-        existsAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteCode));
-      allow update: if isVerified() &&
-        isValidId(teamId) &&
-        isValidTeam(incoming()) &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().inviteCode == existing().inviteCode &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        isTeamMember(teamId) &&
         (
-          // Action: Any team member updates active draft order date or note
-          incoming().diff(existing()).affectedKeys().hasOnly(['activeOrderDate', 'activeOrderNote', 'updatedBy', 'updatedAt']) ||
-          // Action: Team owner renames the team
-          (
-            isTeamOwner(teamId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedBy', 'updatedAt'])
-          )
+          incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeOrderDate', 'activeOrderNote', 'updatedAt'])
         );
-      allow delete: if isVerified() && isValidId(teamId) && isTeamOwner(teamId);
+      allow delete: if false;
 
       // -----------------------------------------------------------------------
-      // Subcollection: teams/{teamId}/members/{memberId}
-      // -----------------------------------------------------------------------
-      match /members/{memberId} {
-        allow get: if isSignedIn() && isValidId(teamId) && isValidId(memberId) && (memberId == request.auth.uid || isTeamMember(teamId));
-        allow list: if isSignedIn() && isValidId(teamId) && isTeamMember(teamId);
-        allow create: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(memberId) &&
-          memberId == request.auth.uid &&
-          isValidTeamMember(incoming()) &&
-          incoming().userId == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          (
-            // Bootstrap team owner atomically with team creation
-            (
-              incoming().role == 'owner' &&
-              existsAfter(/databases/$(database)/documents/teams/$(teamId)) &&
-              teamDocAfter(teamId).ownerId == request.auth.uid &&
-              incoming().joinedViaCode == teamDocAfter(teamId).inviteCode
-            ) ||
-            // Join existing team as member with matching secret inviteCode
-            (
-              incoming().role == 'member' &&
-              exists(/databases/$(database)/documents/teams/$(teamId)) &&
-              incoming().joinedViaCode == teamDoc(teamId).inviteCode
-            )
-          );
-        allow update: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(memberId) &&
-          memberId == request.auth.uid &&
-          isValidTeamMember(incoming()) &&
-          existing().userId == request.auth.uid &&
-          incoming().userId == existing().userId &&
-          incoming().role == existing().role &&
-          incoming().joinedViaCode == existing().joinedViaCode &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
-        allow delete: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(memberId) &&
-          (memberId == request.auth.uid || isTeamOwner(teamId));
-      }
-
-      // -----------------------------------------------------------------------
-      // Subcollection: teams/{teamId}/categories/{categoryId}
-      // -----------------------------------------------------------------------
-      match /categories/{categoryId} {
-        allow get: if isSignedIn() && isValidId(teamId) && isValidId(categoryId) && isTeamMember(teamId);
-        allow list: if isSignedIn() && isValidId(teamId) && isTeamMember(teamId);
-        allow create: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(categoryId) &&
-          isValidCategory(incoming()) &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          isTeamMemberAfter(teamId);
-        allow update: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(categoryId) &&
-          isValidCategory(incoming()) &&
-          incoming().createdBy == existing().createdBy &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          isTeamMember(teamId) &&
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'imageUrl', 'colorTone', 'updatedBy', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedBy', 'updatedAt'])
-          );
-        allow delete: if isVerified() && isValidId(teamId) && isValidId(categoryId) && isTeamMember(teamId);
-      }
-
-      // -----------------------------------------------------------------------
-      // Subcollection: teams/{teamId}/items/{itemId}
-      // -----------------------------------------------------------------------
-      match /items/{itemId} {
-        allow get: if isSignedIn() && isValidId(teamId) && isValidId(itemId) && isTeamMember(teamId);
-        allow list: if isSignedIn() && isValidId(teamId) && isTeamMember(teamId);
-        allow create: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(itemId) &&
-          isValidItem(incoming()) &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          isTeamMemberAfter(teamId) &&
-          existsAfter(/databases/$(database)/documents/teams/$(teamId)/categories/$(incoming().categoryId));
-        allow update: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(itemId) &&
-          isValidItem(incoming()) &&
-          incoming().createdBy == existing().createdBy &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          isTeamMember(teamId) &&
-          (
-            (
-              incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'name', 'unit', 'defaultQty', 'note', 'updatedBy', 'updatedAt']) &&
-              (
-                incoming().categoryId == existing().categoryId ||
-                exists(/databases/$(database)/documents/teams/$(teamId)/categories/$(incoming().categoryId))
-              )
-            ) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedBy', 'updatedAt'])
-          );
-        allow delete: if isVerified() && isValidId(teamId) && isValidId(itemId) && isTeamMember(teamId);
-      }
-
-      // -----------------------------------------------------------------------
-      // Subcollection: teams/{teamId}/cartLines/{itemId}
+      // Subcollection: workspaceMeta/{workspaceId}/cartLines/{itemId} (Master Gate)
       // -----------------------------------------------------------------------
       match /cartLines/{itemId} {
-        allow get: if isSignedIn() && isValidId(teamId) && isValidId(itemId) && isTeamMember(teamId);
-        allow list: if isSignedIn() && isValidId(teamId) && isTeamMember(teamId);
-        allow create: if isVerified() &&
-          isValidId(teamId) &&
+        allow get: if isValidId(workspaceId) &&
+          isAppWorkspace(workspaceId) &&
+          isValidId(itemId) &&
+          isAppWorkspace(existing().workspaceId) &&
+          isAppWorkspace(parentWorkspace(workspaceId).workspaceId);
+        allow list: if isValidId(workspaceId) &&
+          isAppWorkspace(workspaceId) &&
+          isAppWorkspace(existing().workspaceId);
+        allow create: if isValidId(workspaceId) &&
+          isAppWorkspace(workspaceId) &&
           isValidId(itemId) &&
           isValidCartLine(incoming()) &&
           incoming().itemId == itemId &&
-          incoming().createdBy == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          isTeamMemberAfter(teamId);
-        allow update: if isVerified() &&
-          isValidId(teamId) &&
+          existsAfter(/databases/$(database)/documents/workspaceMeta/$(workspaceId)) &&
+          isAppWorkspace(parentWorkspaceAfter(workspaceId).workspaceId);
+        allow update: if isValidId(workspaceId) &&
+          isAppWorkspace(workspaceId) &&
           isValidId(itemId) &&
           isValidCartLine(incoming()) &&
+          isAppWorkspace(existing().workspaceId) &&
+          incoming().workspaceId == existing().workspaceId &&
           incoming().itemId == existing().itemId &&
-          incoming().createdBy == existing().createdBy &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          isTeamMember(teamId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'updatedBy', 'updatedByName', 'updatedAt']);
-        allow delete: if isVerified() && isValidId(teamId) && isValidId(itemId) && isTeamMember(teamId);
+          isAppWorkspace(parentWorkspace(workspaceId).workspaceId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['itemName', 'categoryId', 'categoryName', 'qty', 'unit', 'note', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) &&
+          isAppWorkspace(workspaceId) &&
+          isValidId(itemId) &&
+          isAppWorkspace(existing().workspaceId) &&
+          isAppWorkspace(parentWorkspace(workspaceId).workspaceId);
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: categories/{categoryId}
+    // -------------------------------------------------------------------------
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isAppWorkspace(existing().workspaceId);
+      allow list: if isAppWorkspace(existing().workspaceId);
+      allow create: if isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        isAppWorkspace(existing().workspaceId) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'imageUrl', 'colorTone', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
+        );
+      allow delete: if isValidId(categoryId) && isAppWorkspace(existing().workspaceId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: items/{itemId}
+    // -------------------------------------------------------------------------
+    match /items/{itemId} {
+      allow get: if isValidId(itemId) && isAppWorkspace(existing().workspaceId);
+      allow list: if isAppWorkspace(existing().workspaceId);
+      allow create: if isValidId(itemId) &&
+        isValidItem(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        categoryBelongsToWorkspaceAfter(incoming().categoryId);
+      allow update: if isValidId(itemId) &&
+        isValidItem(incoming()) &&
+        isAppWorkspace(existing().workspaceId) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'name', 'unit', 'defaultQty', 'note', 'updatedAt']) &&
+            (incoming().categoryId == existing().categoryId || categoryBelongsToWorkspace(incoming().categoryId))
+          ) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
+        );
+      allow delete: if isValidId(itemId) && isAppWorkspace(existing().workspaceId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: orders/{orderId}
+    // -------------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isAppWorkspace(existing().workspaceId);
+      allow list: if isAppWorkspace(existing().workspaceId);
+      allow create: if isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().status in ['draft', 'ordered'] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        isAppWorkspace(existing().workspaceId) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status != 'completed' &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['orderDate', 'title', 'note', 'totalItems', 'updatedAt']) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            (
+              (existing().status == 'draft' && incoming().status in ['ordered', 'completed']) ||
+              (existing().status == 'ordered' && incoming().status in ['draft', 'completed'])
+            )
+          )
+        );
+      allow delete: if isValidId(orderId) && isAppWorkspace(existing().workspaceId);
 
       // -----------------------------------------------------------------------
-      // Subcollection: teams/{teamId}/orders/{orderId}
+      // Subcollection: orders/{orderId}/lines/{lineId} (Master Gate)
       // -----------------------------------------------------------------------
-      match /orders/{orderId} {
-        allow get: if isSignedIn() && isValidId(teamId) && isValidId(orderId) && isTeamMember(teamId);
-        allow list: if isSignedIn() && isValidId(teamId) && isTeamMember(teamId);
-        allow create: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(orderId) &&
-          isValidOrder(incoming()) &&
-          incoming().createdBy == request.auth.uid &&
-          incoming().status in ['draft', 'ordered'] &&
+      match /lines/{lineId} {
+        allow get: if isValidId(orderId) &&
+          isValidId(lineId) &&
+          isAppWorkspace(existing().workspaceId) &&
+          isAppWorkspace(parentOrder(orderId).workspaceId);
+        allow list: if isValidId(orderId) &&
+          isAppWorkspace(existing().workspaceId);
+        allow create: if isValidId(orderId) &&
+          isValidId(lineId) &&
+          isValidOrderLine(incoming()) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          isTeamMember(teamId);
-        allow update: if isVerified() &&
-          isValidId(teamId) &&
-          isValidId(orderId) &&
-          isValidOrder(incoming()) &&
-          incoming().createdBy == existing().createdBy &&
+          existsAfter(/databases/$(database)/documents/orders/$(orderId)) &&
+          isAppWorkspace(parentOrderAfter(orderId).workspaceId) &&
+          parentOrderAfter(orderId).status != 'completed';
+        allow update: if isValidId(orderId) &&
+          isValidId(lineId) &&
+          isValidOrderLine(incoming()) &&
+          isAppWorkspace(existing().workspaceId) &&
+          incoming().workspaceId == existing().workspaceId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          existing().status != 'completed' &&
-          isTeamMember(teamId) &&
+          isAppWorkspace(parentOrder(orderId).workspaceId) &&
+          parentOrder(orderId).status != 'completed' &&
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['orderDate', 'title', 'note', 'totalItems', 'updatedBy', 'updatedAt']) ||
-            (
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedBy', 'updatedAt']) &&
-              (
-                (existing().status == 'draft' && incoming().status in ['ordered', 'completed']) ||
-                (existing().status == 'ordered' && incoming().status in ['draft', 'completed'])
-              )
-            )
+            incoming().diff(existing()).affectedKeys().hasOnly(['checked', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['qty', 'note', 'updatedAt'])
           );
-        allow delete: if isVerified() && isValidId(teamId) && isValidId(orderId) && isTeamMember(teamId);
-
-        // ---------------------------------------------------------------------
-        // Subcollection: teams/{teamId}/orders/{orderId}/lines/{lineId}
-        // ---------------------------------------------------------------------
-        match /lines/{lineId} {
-          allow get: if isSignedIn() &&
-            isValidId(teamId) &&
-            isValidId(orderId) &&
-            isValidId(lineId) &&
-            isTeamMember(teamId);
-          allow list: if isSignedIn() &&
-            isValidId(teamId) &&
-            isValidId(orderId) &&
-            isTeamMember(teamId);
-          allow create: if isVerified() &&
-            isValidId(teamId) &&
-            isValidId(orderId) &&
-            isValidId(lineId) &&
-            isValidOrderLine(incoming()) &&
-            incoming().createdBy == request.auth.uid &&
-            incoming().createdAt == request.time &&
-            incoming().updatedAt == request.time &&
-            isTeamMember(teamId) &&
-            existsAfter(/databases/$(database)/documents/teams/$(teamId)/orders/$(orderId)) &&
-            parentOrderAfter(teamId, orderId).status != 'completed';
-          allow update: if isVerified() &&
-            isValidId(teamId) &&
-            isValidId(orderId) &&
-            isValidId(lineId) &&
-            isValidOrderLine(incoming()) &&
-            incoming().createdBy == existing().createdBy &&
-            incoming().createdAt == existing().createdAt &&
-            incoming().updatedAt == request.time &&
-            isTeamMember(teamId) &&
-            parentOrder(teamId, orderId).status != 'completed' &&
-            (
-              incoming().diff(existing()).affectedKeys().hasOnly(['checked', 'updatedBy', 'updatedAt']) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['qty', 'note', 'updatedBy', 'updatedAt'])
-            );
-          allow delete: if isVerified() &&
-            isValidId(teamId) &&
-            isValidId(orderId) &&
-            isValidId(lineId) &&
-            isTeamMember(teamId);
-        }
+        allow delete: if isValidId(orderId) &&
+          isValidId(lineId) &&
+          isAppWorkspace(existing().workspaceId) &&
+          isAppWorkspace(parentOrder(orderId).workspaceId);
       }
     }
   }
