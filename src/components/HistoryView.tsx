@@ -62,9 +62,7 @@ export function HistoryView({
       return;
     }
     setExpandedId(order.id);
-    if (!order.lines) {
-      await onLoadOrderLines(order.id);
-    }
+    await onLoadOrderLines(order.id);
   }
 
   return (

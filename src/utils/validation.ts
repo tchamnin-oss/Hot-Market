@@ -10,16 +10,20 @@ export const LIMITS = {
   ITEM_NOTE_MAX: 160,
   ORDER_TITLE_MAX: 100,
   ORDER_NOTE_MAX: 300,
+  TEAM_NAME_MAX: 60,
+  DISPLAY_NAME_MAX: 60,
+  INVITE_CODE_MAX: 12,
   QTY_MAX: 10000,
   SORT_ORDER_CAT_MAX: 1000,
   SORT_ORDER_ITEM_MAX: 10000,
-  TOTAL_ITEMS_MAX: 500,
+  TOTAL_ITEMS_MAX: 450,
 } as const;
 
 export const PATTERNS = {
   ID: /^[a-zA-Z0-9_-]+$/,
   IMAGE_URL: /^(|\/src\/assets\/images\/[a-zA-Z0-9_.-]+\.(jpg|jpeg|png|webp)|https:\/\/[^\s]+)$/,
   ISO_DATE: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
+  INVITE_CODE: /^[A-Z0-9]{6,12}$/,
 } as const;
 
 export const VALID_TONES: ColorTone[] = ['slate', 'emerald', 'amber', 'rose', 'sky', 'stone'];
@@ -55,6 +59,27 @@ export function generateSafeId(prefix: string): string {
       ? crypto.randomUUID().replace(/-/g, '').slice(0, 14)
       : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   return `${prefix}_${token}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, LIMITS.ID_MAX);
+}
+
+export function generateInviteCode(length = 6): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(length);
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < length; i += 1) {
+      out += alphabet[buf[i] % alphabet.length];
+    }
+    return out;
+  }
+  for (let i = 0; i < length; i += 1) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+export function sanitizeInviteCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, LIMITS.INVITE_CODE_MAX);
 }
 
 export function getTodayIso(): string {

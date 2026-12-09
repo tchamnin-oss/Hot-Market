@@ -2,7 +2,7 @@
   "entities": {
     "UserMeta": {
       "title": "UserMeta",
-      "description": "Tracks one-time starter catalog initialization state for a signed-in user (no PII).",
+      "description": "Tracks the signed-in user's active team workspace (no PII).",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -12,9 +12,12 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Authenticated user UID."
         },
-        "seeded": {
-          "type": "boolean",
-          "description": "Whether default categories have been initialized."
+        "activeTeamId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|[a-zA-Z0-9_\\-]+)$",
+          "description": "Active team ID or empty string when using local workspace."
         },
         "createdAt": {
           "type": "string",
@@ -27,11 +30,11 @@
           "description": "Server last-updated timestamp."
         }
       },
-      "required": ["ownerId", "seeded", "createdAt", "updatedAt"]
+      "required": ["ownerId", "activeTeamId", "createdAt", "updatedAt"]
     },
-    "Category": {
-      "title": "Category",
-      "description": "Kitchen ingredient category with cover image and display order.",
+    "Team": {
+      "title": "Team",
+      "description": "Shared kitchen team workspace with invite code and active draft order header.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -39,7 +42,160 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the user who owns this category."
+          "description": "UID of the team creator/owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the kitchen team."
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Uppercase alphanumeric invite code for joining this team."
+        },
+        "activeOrderDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Shared ISO date YYYY-MM-DD for the current daily draft."
+        },
+        "activeOrderNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Shared overall order note for the current daily draft."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the last team member who updated the team or draft header."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "name", "inviteCode", "activeOrderDate", "activeOrderNote", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "TeamInvite": {
+      "title": "TeamInvite",
+      "description": "Invite code lookup document mapping inviteCode to teamId.",
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target team document ID."
+        },
+        "teamName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the team."
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Invite code matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the team owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["teamId", "teamName", "inviteCode", "ownerId", "createdAt", "updatedAt"]
+    },
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Membership record for a user inside a kitchen team (no PII).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Non-PII display name shown to teammates."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"],
+          "description": "Role within the kitchen team."
+        },
+        "joinedViaCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Invite code used when joining or creating the team."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["userId", "displayName", "role", "joinedViaCode", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Shared kitchen ingredient category with cover image and display order.",
+      "type": "object",
+      "properties": {
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the team member who created this category."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the team member who last updated this category."
         },
         "name": {
           "type": "string",
@@ -80,19 +236,26 @@
           "description": "Server last-updated timestamp."
         }
       },
-      "required": ["ownerId", "name", "description", "imageUrl", "colorTone", "sortOrder", "createdAt", "updatedAt"]
+      "required": ["createdBy", "updatedBy", "name", "description", "imageUrl", "colorTone", "sortOrder", "createdAt", "updatedAt"]
     },
     "Item": {
       "title": "Item",
-      "description": "Ingredient or kitchen supply belonging to a category.",
+      "description": "Shared ingredient or kitchen supply belonging to a category.",
       "type": "object",
       "properties": {
-        "ownerId": {
+        "createdBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the user who owns this item."
+          "description": "UID of the team member who created this item."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the team member who last updated this item."
         },
         "categoryId": {
           "type": "string",
@@ -111,17 +274,17 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 24,
-          "description": "Unit of measure (e.g. กก., แพ็ค, ถุง, ขวด)."
+          "description": "Unit of measure (e.g. กก., แพ็ค, ถุง, ปี๊ป)."
         },
         "defaultQty": {
           "type": "number",
-          "description": "Default quantity added on single tap (> 0 and <= 10000)."
+          "description": "Default quantity (> 0 and <= 10000)."
         },
         "note": {
           "type": "string",
           "minLength": 0,
           "maxLength": 160,
-          "description": "Optional purchasing note (e.g. brand or freshness tip)."
+          "description": "Optional purchasing note."
         },
         "sortOrder": {
           "type": "number",
@@ -138,19 +301,106 @@
           "description": "Server last-updated timestamp."
         }
       },
-      "required": ["ownerId", "categoryId", "name", "unit", "defaultQty", "note", "sortOrder", "createdAt", "updatedAt"]
+      "required": ["createdBy", "updatedBy", "categoryId", "name", "unit", "defaultQty", "note", "sortOrder", "createdAt", "updatedAt"]
     },
-    "Order": {
-      "title": "Order",
-      "description": "Saved daily kitchen market order header document.",
+    "CartLine": {
+      "title": "CartLine",
+      "description": "Live shared daily order line item inside a team's active draft cart.",
       "type": "object",
       "properties": {
-        "ownerId": {
+        "createdBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the user who created this order."
+          "description": "UID of the member who added this item to the cart."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the member who last edited this cart line."
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the member who last edited this cart line."
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Catalog item ID matching the document ID."
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Ingredient name snapshot."
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Category ID snapshot."
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Category name snapshot."
+        },
+        "qty": {
+          "type": "number",
+          "description": "Ordered quantity (0 means unspecified, up to 10000)."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Unit of measure."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Optional line-level purchasing note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["createdBy", "updatedBy", "updatedByName", "itemId", "itemName", "categoryId", "categoryName", "qty", "unit", "note", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Saved daily kitchen market order header shared across the team.",
+      "type": "object",
+      "properties": {
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the team member who saved this order."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the team member who last updated this order."
         },
         "orderDate": {
           "type": "string",
@@ -191,19 +441,26 @@
           "description": "Server last-updated timestamp."
         }
       },
-      "required": ["ownerId", "orderDate", "title", "status", "note", "totalItems", "createdAt", "updatedAt"]
+      "required": ["createdBy", "updatedBy", "orderDate", "title", "status", "note", "totalItems", "createdAt", "updatedAt"]
     },
     "OrderLine": {
       "title": "OrderLine",
-      "description": "Individual ingredient line item stored in orders/{orderId}/lines subcollection.",
+      "description": "Individual ingredient line item stored in teams/{teamId}/orders/{orderId}/lines subcollection.",
       "type": "object",
       "properties": {
-        "ownerId": {
+        "createdBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the user who owns the parent order."
+          "description": "UID of the team member who saved this order line."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the team member who last updated this order line."
         },
         "itemId": {
           "type": "string",
@@ -233,7 +490,7 @@
         },
         "qty": {
           "type": "number",
-          "description": "Ordered quantity (> 0 and <= 10000)."
+          "description": "Ordered quantity (0 means unspecified, up to 10000)."
         },
         "unit": {
           "type": "string",
@@ -262,29 +519,45 @@
           "description": "Server last-updated timestamp."
         }
       },
-      "required": ["ownerId", "itemId", "itemName", "categoryId", "categoryName", "qty", "unit", "note", "checked", "createdAt", "updatedAt"]
+      "required": ["createdBy", "updatedBy", "itemId", "itemName", "categoryId", "categoryName", "qty", "unit", "note", "checked", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/userMeta/{userId}": {
       "schema": { "$ref": "#/entities/UserMeta" },
-      "description": "One-time seeding flag per authenticated user."
+      "description": "Active team workspace pointer per authenticated user."
     },
-    "/categories/{categoryId}": {
+    "/teamInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/TeamInvite" },
+      "description": "Invite code lookup records for joining a kitchen team."
+    },
+    "/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Shared kitchen team metadata and active draft order header."
+    },
+    "/teams/{teamId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/TeamMember" },
+      "description": "Members belonging to a kitchen team."
+    },
+    "/teams/{teamId}/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },
-      "description": "User-owned kitchen ingredient categories."
+      "description": "Team-shared ingredient categories."
     },
-    "/items/{itemId}": {
+    "/teams/{teamId}/items/{itemId}": {
       "schema": { "$ref": "#/entities/Item" },
-      "description": "User-owned ingredient catalog items linked to categories."
+      "description": "Team-shared ingredient catalog items."
     },
-    "/orders/{orderId}": {
+    "/teams/{teamId}/cartLines/{itemId}": {
+      "schema": { "$ref": "#/entities/CartLine" },
+      "description": "Live shared daily order cart lines for a team."
+    },
+    "/teams/{teamId}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Saved daily kitchen market orders."
+      "description": "Team-shared saved daily kitchen market orders."
     },
-    "/orders/{orderId}/lines/{lineId}": {
+    "/teams/{teamId}/orders/{orderId}/lines/{lineId}": {
       "schema": { "$ref": "#/entities/OrderLine" },
-      "description": "Line items belonging to a specific daily market order."
+      "description": "Line items belonging to a team's saved daily market order."
     }
   }
 }

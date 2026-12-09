@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { ShoppingBasket } from 'lucide-react';
 import {
   ALL_YOU_CAN_EAT_CATEGORY,
@@ -10,6 +12,38 @@ import {
   SEAFOOD_CATEGORY,
   SEAFOOD_DEFAULT_ITEMS,
 } from './data/defaults';
+import {
+  OperationType,
+  auth,
+  db,
+  handleFirestoreError,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
+import {
+  changeTeamOrderStatus,
+  checkTeamMembership,
+  clearTeamCart,
+  clearUserActiveTeam,
+  createKitchenTeam,
+  deleteTeamCategory,
+  deleteTeamItem,
+  deleteTeamOrder,
+  getUserActiveTeamId,
+  joinTeamByInviteCode,
+  leaveKitchenTeam,
+  removeTeamCartLine,
+  removeTeamMember,
+  renameKitchenTeam,
+  repeatTeamOrderToCart,
+  saveTeamCategory,
+  saveTeamItem,
+  saveTeamOrder,
+  toggleTeamOrderLineChecked,
+  updateTeamCartLineFields,
+  updateTeamDraftHeader,
+  upsertTeamCartLine,
+} from './services/teamStore';
 import type {
   AppTab,
   CartLine,
@@ -19,13 +53,17 @@ import type {
   OrderStatus,
   SavedOrder,
   SavedOrderLine,
+  TeamInfo,
+  TeamMember,
 } from './types';
 import {
   LIMITS,
+  PATTERNS,
   buildLineOrderMessage,
   formatThaiDate,
   generateSafeId,
   getTodayIso,
+  sanitizeInviteCode,
   sanitizeOrderQty,
   sanitizeText,
 } from './utils/validation';
@@ -36,6 +74,7 @@ import { OrderPanel } from './components/OrderPanel';
 import { HistoryView } from './components/HistoryView';
 import { CategoryModal } from './components/CategoryModal';
 import { ItemModal } from './components/ItemModal';
+import { TeamModal } from './components/TeamModal';
 import { PrintSheet } from './components/PrintSheet';
 
 const LS_KEYS = {
@@ -75,12 +114,45 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2600);
+    const t = setTimeout(() => setToast(null), 2800);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Catalog & order history persisted locally (no login required)
-  const [categories, setCategories] = useState<Category[]>(() => {
+  // Auth & Team Workspace state
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [activeTeamId, setActiveTeamId] = useState<string>('');
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [pendingInviteCode, setPendingInviteCode] = useState<string>(() => {
+    try {
+      const codeParam = new URLSearchParams(window.location.search).get('team');
+      if (!codeParam) return '';
+      const clean = sanitizeInviteCode(codeParam);
+      return PATTERNS.INVITE_CODE.test(clean) ? clean : '';
+    } catch {
+      return '';
+    }
+  });
+
+  // Live synced Team state
+  const [teamInfo, setTeamInfo] = useState<TeamInfo | null>(null);
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [teamCategories, setTeamCategories] = useState<Category[]>([]);
+  const [teamItems, setTeamItems] = useState<IngredientItem[]>([]);
+  const [teamCart, setTeamCart] = useState<Record<string, CartLine>>({});
+  const [teamOrders, setTeamOrders] = useState<SavedOrder[]>([]);
+  const [teamOrderLinesMap, setTeamOrderLinesMap] = useState<Record<string, SavedOrderLine[]>>({});
+  const [expandedHistoryOrderId, setExpandedHistoryOrderId] = useState<string | null>(null);
+  const [loadingLinesFor, setLoadingLinesFor] = useState<string | null>(null);
+
+  // Local draft buffers for debounced Firestore writes in Team mode
+  const [teamNoteDraft, setTeamNoteDraft] = useState<string | null>(null);
+  const noteDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [lineNoteDrafts, setLineNoteDrafts] = useState<Record<string, string>>({});
+  const lineNoteDebouncesRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  // Local Catalog & order history (used when not in a team)
+  const [localCategories, setLocalCategories] = useState<Category[]>(() => {
     let saved = loadLocal<Category[]>(LS_KEYS.CATEGORIES, DEFAULT_CATEGORIES);
     try {
       if (
@@ -135,7 +207,8 @@ export default function App() {
     }
     return saved;
   });
-  const [items, setItems] = useState<IngredientItem[]>(() => {
+
+  const [localItems, setLocalItems] = useState<IngredientItem[]>(() => {
     let saved = loadLocal<IngredientItem[]>(LS_KEYS.ITEMS, DEFAULT_ITEMS);
     try {
       if (!localStorage.getItem(LS_KEYS.MIGRATED_SEAFOOD)) {
@@ -163,12 +236,12 @@ export default function App() {
     }
     return saved;
   });
-  const [orders, setOrders] = useState<SavedOrder[]>(() =>
+
+  const [localOrders, setLocalOrders] = useState<SavedOrder[]>(() =>
     loadLocal(LS_KEYS.ORDERS, []),
   );
 
-  // Active daily order draft
-  const [cart, setCart] = useState<Record<string, CartLine>>(() => {
+  const [localCart, setLocalCart] = useState<Record<string, CartLine>>(() => {
     const saved = loadLocal<Record<string, CartLine>>(LS_KEYS.CART, {});
     try {
       if (!localStorage.getItem(LS_KEYS.MIGRATED_ARAB)) {
@@ -187,12 +260,14 @@ export default function App() {
     }
     return saved;
   });
-  const [orderDate, setOrderDate] = useState<string>(() =>
+
+  const [localOrderDate, setLocalOrderDate] = useState<string>(() =>
     loadLocal(LS_KEYS.DATE, getTodayIso()),
   );
-  const [orderNote, setOrderNote] = useState<string>(() =>
+  const [localOrderNote, setLocalOrderNote] = useState<string>(() =>
     loadLocal(LS_KEYS.NOTE, ''),
   );
+
   const [copied, setCopied] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
   const [exportingImage, setExportingImage] = useState(false);
@@ -212,56 +287,350 @@ export default function App() {
     lines: CartLine[];
   } | null>(null);
 
-  // Persist to localStorage
+  // Open TeamModal automatically if opened via ?team=CODE invite link
+  useEffect(() => {
+    if (pendingInviteCode) {
+      setTeamModalOpen(true);
+    }
+  }, [pendingInviteCode]);
+
+  // Auth listener & active team lookup
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        setActiveTeamId('');
+        setTeamInfo(null);
+        setTeamMembers([]);
+        setTeamCategories([]);
+        setTeamItems([]);
+        setTeamCart({});
+        setTeamOrders([]);
+        setTeamOrderLinesMap({});
+        return;
+      }
+      const teamId = await getUserActiveTeamId(nextUser.uid);
+      if (teamId) {
+        const memberOk = await checkTeamMembership(teamId, nextUser.uid);
+        if (memberOk) {
+          setActiveTeamId(teamId);
+        } else {
+          await clearUserActiveTeam(nextUser.uid);
+          setActiveTeamId('');
+        }
+      } else {
+        setActiveTeamId('');
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Live Firestore subscriptions when user is in a team
+  const uid = user?.uid ?? '';
+  useEffect(() => {
+    if (!authReady || !uid || !activeTeamId) return;
+
+    const handleTeamListenerError = async (
+      err: unknown,
+      op: OperationType,
+      path: string,
+    ) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+        const stillMember = await checkTeamMembership(activeTeamId, uid).catch(() => false);
+        if (!stillMember) {
+          await clearUserActiveTeam(uid).catch(() => undefined);
+          setActiveTeamId('');
+          setTeamInfo(null);
+          showToast('คุณไม่ได้อยู่ในทีมนี้แล้ว ระบบสลับกลับเป็นข้อมูลในเครื่อง');
+          return;
+        }
+      }
+      handleFirestoreError(err, op, path);
+    };
+
+    const unsubTeam = onSnapshot(
+      doc(db, 'teams', activeTeamId),
+      (snap) => {
+        if (!snap.exists()) {
+          setActiveTeamId('');
+          setTeamInfo(null);
+          return;
+        }
+        const d = snap.data();
+        setTeamInfo({
+          id: snap.id,
+          ownerId: String(d.ownerId ?? ''),
+          name: String(d.name ?? 'ทีมครัวร้อน'),
+          inviteCode: String(d.inviteCode ?? ''),
+          activeOrderDate: String(d.activeOrderDate ?? getTodayIso()),
+          activeOrderNote: String(d.activeOrderNote ?? ''),
+        });
+      },
+      (err) => {
+        void handleTeamListenerError(err, OperationType.GET, `teams/${activeTeamId}`);
+      },
+    );
+
+    const unsubMembers = onSnapshot(
+      query(collection(db, 'teams', activeTeamId, 'members'), limit(50)),
+      (snap) => {
+        const list: TeamMember[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              userId: String(data.userId ?? d.id),
+              displayName: String(data.displayName ?? 'สมาชิกทีม'),
+              role: (data.role === 'owner' ? 'owner' : 'member') as TeamMember['role'],
+              joinedViaCode: String(data.joinedViaCode ?? ''),
+            };
+          })
+          .sort((a, b) => (a.role === b.role ? a.displayName.localeCompare(b.displayName, 'th') : a.role === 'owner' ? -1 : 1));
+        setTeamMembers(list);
+      },
+      (err) => {
+        void handleTeamListenerError(err, OperationType.LIST, `teams/${activeTeamId}/members`);
+      },
+    );
+
+    const unsubCats = onSnapshot(
+      query(
+        collection(db, 'teams', activeTeamId, 'categories'),
+        orderBy('sortOrder', 'asc'),
+        limit(100),
+      ),
+      (snap) => {
+        setTeamCategories(
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              name: String(data.name ?? ''),
+              description: String(data.description ?? ''),
+              imageUrl: String(data.imageUrl ?? ''),
+              colorTone: (data.colorTone as ColorTone) ?? 'slate',
+              sortOrder: Number(data.sortOrder ?? 0),
+            };
+          }),
+        );
+      },
+      (err) => {
+        void handleTeamListenerError(err, OperationType.LIST, `teams/${activeTeamId}/categories`);
+      },
+    );
+
+    const unsubItems = onSnapshot(
+      query(collection(db, 'teams', activeTeamId, 'items'), limit(LIMITS.TOTAL_ITEMS_MAX)),
+      (snap) => {
+        setTeamItems(
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              categoryId: String(data.categoryId ?? ''),
+              name: String(data.name ?? ''),
+              unit: String(data.unit ?? 'กก.'),
+              defaultQty: Number(data.defaultQty ?? 1),
+              note: String(data.note ?? ''),
+              sortOrder: Number(data.sortOrder ?? 0),
+            };
+          }),
+        );
+      },
+      (err) => {
+        void handleTeamListenerError(err, OperationType.LIST, `teams/${activeTeamId}/items`);
+      },
+    );
+
+    const unsubCart = onSnapshot(
+      query(collection(db, 'teams', activeTeamId, 'cartLines'), limit(LIMITS.TOTAL_ITEMS_MAX)),
+      (snap) => {
+        const next: Record<string, CartLine> = {};
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          const itemId = String(data.itemId ?? d.id);
+          next[itemId] = {
+            itemId,
+            itemName: String(data.itemName ?? ''),
+            categoryId: String(data.categoryId ?? ''),
+            categoryName: String(data.categoryName ?? ''),
+            qty: Number(data.qty ?? 0),
+            unit: String(data.unit ?? 'กก.'),
+            note: String(data.note ?? ''),
+            updatedByName: typeof data.updatedByName === 'string' ? data.updatedByName : undefined,
+          };
+        });
+        setTeamCart(next);
+      },
+      (err) => {
+        void handleTeamListenerError(err, OperationType.LIST, `teams/${activeTeamId}/cartLines`);
+      },
+    );
+
+    const unsubOrders = onSnapshot(
+      query(
+        collection(db, 'teams', activeTeamId, 'orders'),
+        orderBy('createdAt', 'desc'),
+        limit(50),
+      ),
+      (snap) => {
+        setTeamOrders(
+          snap.docs.map((d) => {
+            const data = d.data();
+            const ts = data.createdAt as { toMillis?: () => number } | undefined;
+            return {
+              id: d.id,
+              orderDate: String(data.orderDate ?? getTodayIso()),
+              title: String(data.title ?? ''),
+              status: (data.status as OrderStatus) ?? 'ordered',
+              note: String(data.note ?? ''),
+              totalItems: Number(data.totalItems ?? 0),
+              createdAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
+            };
+          }),
+        );
+      },
+      (err) => {
+        void handleTeamListenerError(err, OperationType.LIST, `teams/${activeTeamId}/orders`);
+      },
+    );
+
+    return () => {
+      unsubTeam();
+      unsubMembers();
+      unsubCats();
+      unsubItems();
+      unsubCart();
+      unsubOrders();
+    };
+  }, [authReady, uid, activeTeamId, showToast]);
+
+  // Live subcollection listener ONLY for the currently expanded order in HistoryView
+  useEffect(() => {
+    if (!authReady || !uid || !activeTeamId || !expandedHistoryOrderId) return;
+    setLoadingLinesFor(expandedHistoryOrderId);
+    const path = `teams/${activeTeamId}/orders/${expandedHistoryOrderId}/lines`;
+    const unsub = onSnapshot(
+      query(
+        collection(db, 'teams', activeTeamId, 'orders', expandedHistoryOrderId, 'lines'),
+        orderBy('createdAt', 'asc'),
+        limit(LIMITS.TOTAL_ITEMS_MAX),
+      ),
+      (snap) => {
+        const lines: SavedOrderLine[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            itemId: String(data.itemId ?? ''),
+            itemName: String(data.itemName ?? ''),
+            categoryId: String(data.categoryId ?? ''),
+            categoryName: String(data.categoryName ?? ''),
+            qty: Number(data.qty ?? 0),
+            unit: String(data.unit ?? 'กก.'),
+            note: String(data.note ?? ''),
+            checked: Boolean(data.checked),
+          };
+        });
+        setTeamOrderLinesMap((prev) => ({ ...prev, [expandedHistoryOrderId]: lines }));
+        setLoadingLinesFor((cur) => (cur === expandedHistoryOrderId ? null : cur));
+      },
+      (err) => {
+        setLoadingLinesFor(null);
+        handleFirestoreError(err, OperationType.LIST, path);
+      },
+    );
+    return unsub;
+  }, [authReady, uid, activeTeamId, expandedHistoryOrderId]);
+
+  // Persist local mode state to localStorage
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEYS.CATEGORIES, JSON.stringify(categories));
+      localStorage.setItem(LS_KEYS.CATEGORIES, JSON.stringify(localCategories));
     } catch {
       // ignore storage quota errors
     }
-  }, [categories]);
+  }, [localCategories]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEYS.ITEMS, JSON.stringify(items));
+      localStorage.setItem(LS_KEYS.ITEMS, JSON.stringify(localItems));
     } catch {
       // ignore
     }
-  }, [items]);
+  }, [localItems]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEYS.ORDERS, JSON.stringify(orders));
+      localStorage.setItem(LS_KEYS.ORDERS, JSON.stringify(localOrders));
     } catch {
       // ignore
     }
-  }, [orders]);
+  }, [localOrders]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEYS.CART, JSON.stringify(cart));
+      localStorage.setItem(LS_KEYS.CART, JSON.stringify(localCart));
     } catch {
       // ignore
     }
-  }, [cart]);
+  }, [localCart]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEYS.DATE, JSON.stringify(orderDate));
+      localStorage.setItem(LS_KEYS.DATE, JSON.stringify(localOrderDate));
     } catch {
       // ignore
     }
-  }, [orderDate]);
+  }, [localOrderDate]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEYS.NOTE, JSON.stringify(orderNote));
+      localStorage.setItem(LS_KEYS.NOTE, JSON.stringify(localOrderNote));
     } catch {
       // ignore
     }
-  }, [orderNote]);
+  }, [localOrderNote]);
+
+  // Active Workspace Mode Resolution
+  const isTeamMode = Boolean(user && activeTeamId);
+  const currentUserDisplayName = useMemo(() => {
+    if (!user) return 'สมาชิกทีม';
+    const member = teamMembers.find((m) => m.userId === user.uid);
+    return member?.displayName || user.displayName || user.email?.split('@')[0] || 'สมาชิกทีม';
+  }, [user, teamMembers]);
+
+  const categories = isTeamMode ? teamCategories : localCategories;
+  const items = isTeamMode ? teamItems : localItems;
+  const rawCart = isTeamMode ? teamCart : localCart;
+
+  const cart = useMemo(() => {
+    if (!isTeamMode || Object.keys(lineNoteDrafts).length === 0) return rawCart;
+    const merged: Record<string, CartLine> = {};
+    for (const [k, v] of Object.entries(rawCart)) {
+      merged[k] = k in lineNoteDrafts ? { ...v, note: lineNoteDrafts[k] } : v;
+    }
+    return merged;
+  }, [isTeamMode, rawCart, lineNoteDrafts]);
 
   const cartLines = useMemo(() => Object.values(cart), [cart]);
+
+  const orders = useMemo(() => {
+    if (!isTeamMode) return localOrders;
+    return teamOrders.map((o) => ({
+      ...o,
+      lines: teamOrderLinesMap[o.id],
+    }));
+  }, [isTeamMode, localOrders, teamOrders, teamOrderLinesMap]);
+
+  const orderDate = isTeamMode
+    ? teamInfo?.activeOrderDate || getTodayIso()
+    : localOrderDate;
+  const orderNote = isTeamMode
+    ? teamNoteDraft !== null
+      ? teamNoteDraft
+      : teamInfo?.activeOrderNote ?? ''
+    : localOrderNote;
 
   // Keep selectedCategoryId valid if a category is deleted
   useEffect(() => {
@@ -273,6 +642,98 @@ export default function App() {
     }
   }, [categories, selectedCategoryId]);
 
+  // Team Modal Handlers
+  async function handleSignIn() {
+    await signInWithGoogle();
+    showToast('เข้าสู่ระบบด้วย Google เรียบร้อยแล้ว');
+  }
+
+  async function handleSignOut() {
+    if (noteDebounceRef.current) clearTimeout(noteDebounceRef.current);
+    setTeamNoteDraft(null);
+    setLineNoteDrafts({});
+    await signOutUser();
+    setTeamModalOpen(false);
+    showToast('ออกจากระบบแล้ว');
+  }
+
+  async function handleCreateTeam(opts: {
+    teamName: string;
+    displayName: string;
+    importLocalData: boolean;
+  }) {
+    if (!user) return;
+    const res = await createKitchenTeam({
+      uid: user.uid,
+      teamName: opts.teamName,
+      displayName: opts.displayName,
+      importLocalData: opts.importLocalData,
+      localCategories,
+      localItems,
+      localCart: Object.values(localCart),
+      localOrderDate,
+      localOrderNote,
+    });
+    setActiveTeamId(res.teamId);
+    setSelectedCategoryId('');
+    showToast(`สร้างทีม "${opts.teamName}" แล้ว รหัสเชิญคือ ${res.inviteCode}`);
+  }
+
+  async function handleJoinTeam(opts: { inviteCode: string; displayName: string }) {
+    if (!user) return;
+    const res = await joinTeamByInviteCode({
+      uid: user.uid,
+      displayName: opts.displayName,
+      rawCode: opts.inviteCode,
+    });
+    setActiveTeamId(res.teamId);
+    setSelectedCategoryId('');
+    if (pendingInviteCode) {
+      setPendingInviteCode('');
+      try {
+        window.history.replaceState({}, '', window.location.pathname);
+      } catch {
+        // ignore
+      }
+    }
+    setTeamModalOpen(false);
+    showToast(`เข้าร่วมทีม "${res.teamName}" เรียบร้อยแล้ว`);
+  }
+
+  async function handleRenameTeam(newName: string) {
+    if (!user || !teamInfo) return;
+    await renameKitchenTeam({
+      teamId: teamInfo.id,
+      inviteCode: teamInfo.inviteCode,
+      uid: user.uid,
+      newName,
+    });
+    showToast(`เปลี่ยนชื่อทีมเป็น "${newName}" แล้ว`);
+  }
+
+  async function handleRemoveMember(memberUid: string) {
+    if (!teamInfo) return;
+    await removeTeamMember(teamInfo.id, memberUid);
+    showToast('นำสมาชิกออกจากทีมแล้ว');
+  }
+
+  async function handleLeaveTeam() {
+    if (!user || !teamInfo) return;
+    await leaveKitchenTeam(user.uid, teamInfo.id);
+    setActiveTeamId('');
+    setTeamInfo(null);
+    setTeamMembers([]);
+    setTeamCategories([]);
+    setTeamItems([]);
+    setTeamCart({});
+    setTeamOrders([]);
+    setTeamOrderLinesMap({});
+    setTeamNoteDraft(null);
+    setLineNoteDrafts({});
+    setTeamModalOpen(false);
+    showToast('ออกจากทีมแล้ว กลับมาใช้ข้อมูลในเครื่องนี้');
+  }
+
   // Category CRUD
   async function handleSaveCategory(data: {
     name: string;
@@ -280,11 +741,32 @@ export default function App() {
     imageUrl: string;
     colorTone: ColorTone;
   }) {
+    if (isTeamMode && user) {
+      const nextSort =
+        categories.length > 0
+          ? Math.min(
+              Math.max(...categories.map((c) => c.sortOrder)) + 1,
+              LIMITS.SORT_ORDER_CAT_MAX,
+            )
+          : 0;
+      await saveTeamCategory({
+        teamId: activeTeamId,
+        uid: user.uid,
+        categoryId: editingCategory ? editingCategory.id : null,
+        sortOrder: editingCategory ? editingCategory.sortOrder : nextSort,
+        data,
+      });
+      showToast(
+        editingCategory ? `บันทึกหมวดหมู่ "${data.name}" แล้ว` : `เพิ่มหมวดหมู่ "${data.name}" แล้ว`,
+      );
+      return;
+    }
+
     if (editingCategory) {
-      setCategories((prev) =>
+      setLocalCategories((prev) =>
         prev.map((c) => (c.id === editingCategory.id ? { ...c, ...data } : c)),
       );
-      setCart((prev) => {
+      setLocalCart((prev) => {
         const next = { ...prev };
         for (const key of Object.keys(next)) {
           if (next[key].categoryId === editingCategory.id) {
@@ -296,14 +778,14 @@ export default function App() {
       showToast(`บันทึกหมวดหมู่ "${data.name}" แล้ว`);
     } else {
       const nextSort =
-        categories.length > 0
+        localCategories.length > 0
           ? Math.min(
-              Math.max(...categories.map((c) => c.sortOrder)) + 1,
+              Math.max(...localCategories.map((c) => c.sortOrder)) + 1,
               LIMITS.SORT_ORDER_CAT_MAX,
             )
           : 0;
       const newId = generateSafeId('cat');
-      setCategories((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
+      setLocalCategories((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
       showToast(`เพิ่มหมวดหมู่ "${data.name}" แล้ว`);
     }
   }
@@ -312,18 +794,36 @@ export default function App() {
     const targetCatName =
       categories.find((c) => c.id === moveItemsToCatId)?.name ?? 'อื่นๆ';
 
-    setCategories((prev) => prev.filter((c) => c.id !== catId));
+    if (isTeamMode && user) {
+      const affectedItemIds = items.filter((it) => it.categoryId === catId).map((it) => it.id);
+      const affectedCartIds = Object.values(rawCart)
+        .filter((c) => c.categoryId === catId)
+        .map((c) => c.itemId);
+      await deleteTeamCategory({
+        teamId: activeTeamId,
+        uid: user.uid,
+        catId,
+        moveItemsToCatId,
+        affectedItemIds,
+        affectedCartIds,
+        targetCatName,
+      });
+      showToast('ลบหมวดหมู่เรียบร้อยแล้ว');
+      return;
+    }
+
+    setLocalCategories((prev) => prev.filter((c) => c.id !== catId));
     if (moveItemsToCatId) {
-      setItems((prev) =>
+      setLocalItems((prev) =>
         prev.map((it) =>
           it.categoryId === catId ? { ...it, categoryId: moveItemsToCatId } : it,
         ),
       );
     } else {
-      setItems((prev) => prev.filter((it) => it.categoryId !== catId));
+      setLocalItems((prev) => prev.filter((it) => it.categoryId !== catId));
     }
 
-    setCart((prev) => {
+    setLocalCart((prev) => {
       const next = { ...prev };
       for (const key of Object.keys(next)) {
         if (next[key].categoryId === catId) {
@@ -354,11 +854,33 @@ export default function App() {
     const targetCatName =
       categories.find((c) => c.id === data.categoryId)?.name ?? 'อื่นๆ';
 
+    if (isTeamMode && user) {
+      const catItems = items.filter((it) => it.categoryId === data.categoryId);
+      const nextSort =
+        catItems.length > 0
+          ? Math.min(
+              Math.max(...catItems.map((it) => it.sortOrder)) + 1,
+              LIMITS.SORT_ORDER_ITEM_MAX,
+            )
+          : 0;
+      await saveTeamItem({
+        teamId: activeTeamId,
+        uid: user.uid,
+        itemId: editingItem ? editingItem.id : null,
+        sortOrder: editingItem ? editingItem.sortOrder : nextSort,
+        inCart: Boolean(editingItem && rawCart[editingItem.id]),
+        targetCatName,
+        data,
+      });
+      showToast(editingItem ? `บันทึก "${data.name}" แล้ว` : `เพิ่ม "${data.name}" เรียบร้อยแล้ว`);
+      return;
+    }
+
     if (editingItem) {
-      setItems((prev) =>
+      setLocalItems((prev) =>
         prev.map((it) => (it.id === editingItem.id ? { ...it, ...data } : it)),
       );
-      setCart((prev) => {
+      setLocalCart((prev) => {
         if (!prev[editingItem.id]) return prev;
         return {
           ...prev,
@@ -373,7 +895,7 @@ export default function App() {
       });
       showToast(`บันทึก "${data.name}" แล้ว`);
     } else {
-      const catItems = items.filter((it) => it.categoryId === data.categoryId);
+      const catItems = localItems.filter((it) => it.categoryId === data.categoryId);
       const nextSort =
         catItems.length > 0
           ? Math.min(
@@ -382,7 +904,7 @@ export default function App() {
             )
           : 0;
       const newId = generateSafeId('item');
-      setItems((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
+      setLocalItems((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
       showToast(`เพิ่ม "${data.name}" เรียบร้อยแล้ว`);
     }
   }
@@ -402,14 +924,39 @@ export default function App() {
             LIMITS.SORT_ORDER_ITEM_MAX,
           )
         : 0;
+
+    if (isTeamMode && user) {
+      await saveTeamItem({
+        teamId: activeTeamId,
+        uid: user.uid,
+        itemId: null,
+        sortOrder: nextSort,
+        inCart: false,
+        targetCatName: '',
+        data,
+      });
+      showToast(`เพิ่ม "${data.name}" เรียบร้อยแล้ว`);
+      return;
+    }
+
     const newId = generateSafeId('item');
-    setItems((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
+    setLocalItems((prev) => [...prev, { id: newId, ...data, sortOrder: nextSort }]);
     showToast(`เพิ่ม "${data.name}" เรียบร้อยแล้ว`);
   }
 
   async function handleDeleteItem(itemId: string) {
-    setItems((prev) => prev.filter((it) => it.id !== itemId));
-    setCart((prev) => {
+    if (isTeamMode) {
+      await deleteTeamItem({
+        teamId: activeTeamId,
+        itemId,
+        inCart: Boolean(rawCart[itemId]),
+      });
+      showToast('ลบรายการสินค้าแล้ว');
+      return;
+    }
+
+    setLocalItems((prev) => prev.filter((it) => it.id !== itemId));
+    setLocalCart((prev) => {
       if (!prev[itemId]) return prev;
       const next = { ...prev };
       delete next[itemId];
@@ -418,12 +965,52 @@ export default function App() {
     showToast('ลบรายการสินค้าแล้ว');
   }
 
-  // Cart handlers
+  // Cart & Order Draft handlers
+  function handleChangeOrderDate(nextDate: string) {
+    if (isTeamMode && user) {
+      void updateTeamDraftHeader(activeTeamId, user.uid, { activeOrderDate: nextDate });
+      return;
+    }
+    setLocalOrderDate(nextDate);
+  }
+
+  function handleChangeOrderNote(nextNote: string) {
+    if (isTeamMode && user) {
+      setTeamNoteDraft(nextNote);
+      if (noteDebounceRef.current) clearTimeout(noteDebounceRef.current);
+      const targetTeamId = activeTeamId;
+      const targetUid = user.uid;
+      noteDebounceRef.current = setTimeout(() => {
+        void updateTeamDraftHeader(targetTeamId, targetUid, {
+          activeOrderNote: nextNote,
+        }).then(() => {
+          setTeamNoteDraft(null);
+        });
+      }, 650);
+      return;
+    }
+    setLocalOrderNote(nextNote);
+  }
+
   function handleSetItemQty(item: IngredientItem, nextQty: number) {
     const safeQty = sanitizeOrderQty(nextQty);
     const catName =
       categories.find((c) => c.id === item.categoryId)?.name ?? 'อื่นๆ';
-    setCart((prev) => {
+
+    if (isTeamMode && user) {
+      void upsertTeamCartLine({
+        teamId: activeTeamId,
+        uid: user.uid,
+        displayName: currentUserDisplayName,
+        item,
+        catName,
+        nextQty: safeQty,
+        existingLine: rawCart[item.id],
+      });
+      return;
+    }
+
+    setLocalCart((prev) => {
       const existing = prev[item.id];
       return {
         ...prev,
@@ -442,7 +1029,18 @@ export default function App() {
 
   function handleUpdateCartQty(itemId: string, nextQty: number) {
     const safeQty = sanitizeOrderQty(nextQty);
-    setCart((prev) => {
+    if (isTeamMode && user) {
+      void updateTeamCartLineFields({
+        teamId: activeTeamId,
+        uid: user.uid,
+        displayName: currentUserDisplayName,
+        itemId,
+        qty: safeQty,
+      });
+      return;
+    }
+
+    setLocalCart((prev) => {
       const cur = prev[itemId];
       if (!cur) return prev;
       return {
@@ -453,18 +1051,51 @@ export default function App() {
   }
 
   function handleUpdateCartLineNote(itemId: string, note: string) {
-    setCart((prev) => {
+    const clipped = note.slice(0, LIMITS.ITEM_NOTE_MAX);
+    if (isTeamMode && user) {
+      setLineNoteDrafts((prev) => ({ ...prev, [itemId]: clipped }));
+      if (lineNoteDebouncesRef.current[itemId]) {
+        clearTimeout(lineNoteDebouncesRef.current[itemId]);
+      }
+      const targetTeamId = activeTeamId;
+      const targetUid = user.uid;
+      const targetName = currentUserDisplayName;
+      lineNoteDebouncesRef.current[itemId] = setTimeout(() => {
+        void updateTeamCartLineFields({
+          teamId: targetTeamId,
+          uid: targetUid,
+          displayName: targetName,
+          itemId,
+          note: clipped,
+        }).then(() => {
+          setLineNoteDrafts((prev) => {
+            if (!(itemId in prev)) return prev;
+            const next = { ...prev };
+            delete next[itemId];
+            return next;
+          });
+        });
+      }, 650);
+      return;
+    }
+
+    setLocalCart((prev) => {
       const cur = prev[itemId];
       if (!cur) return prev;
       return {
         ...prev,
-        [itemId]: { ...cur, note: note.slice(0, LIMITS.ITEM_NOTE_MAX) },
+        [itemId]: { ...cur, note: clipped },
       };
     });
   }
 
   function handleRemoveCartLine(itemId: string) {
-    setCart((prev) => {
+    if (isTeamMode) {
+      void removeTeamCartLine(activeTeamId, itemId);
+      return;
+    }
+
+    setLocalCart((prev) => {
       const next = { ...prev };
       delete next[itemId];
       return next;
@@ -472,8 +1103,17 @@ export default function App() {
   }
 
   function handleClearCart() {
-    setCart({});
-    setOrderNote('');
+    if (isTeamMode && user) {
+      if (noteDebounceRef.current) clearTimeout(noteDebounceRef.current);
+      setTeamNoteDraft(null);
+      setLineNoteDrafts({});
+      void clearTeamCart(activeTeamId, user.uid, Object.keys(rawCart));
+      showToast('ล้างใบสั่งตลาดแล้ว');
+      return;
+    }
+
+    setLocalCart({});
+    setLocalOrderNote('');
     showToast('ล้างใบสั่งตลาดแล้ว');
   }
 
@@ -500,7 +1140,7 @@ export default function App() {
     if (cartLines.length === 0) return;
     const text = buildLineOrderMessage({
       orderDate,
-      title: 'ใบสั่งตลาด ครัวร้อน',
+      title: teamInfo ? `ใบสั่งตลาด ${teamInfo.name}` : 'ใบสั่งตลาด ครัวร้อน',
       orderNote,
       lines: cartLines,
       categories,
@@ -549,7 +1189,6 @@ export default function App() {
     if (cartLines.length === 0 || savingOrder) return;
     setSavingOrder(true);
     try {
-      const orderId = generateSafeId('ord');
       const cleanDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(orderDate)
         ? orderDate
         : getTodayIso();
@@ -558,6 +1197,26 @@ export default function App() {
         LIMITS.ORDER_TITLE_MAX,
       );
       const cleanNote = sanitizeText(orderNote, LIMITS.ORDER_NOTE_MAX);
+
+      if (isTeamMode && user) {
+        if (noteDebounceRef.current) clearTimeout(noteDebounceRef.current);
+        setTeamNoteDraft(null);
+        setLineNoteDrafts({});
+        await saveTeamOrder({
+          teamId: activeTeamId,
+          uid: user.uid,
+          orderDate: cleanDate,
+          title,
+          note: cleanNote,
+          lines: cartLines,
+        });
+        setMobileCartOpen(false);
+        showToast('บันทึกใบสั่งตลาดลงประวัติทีมแล้ว');
+        setActiveTab('history');
+        return;
+      }
+
+      const orderId = generateSafeId('ord');
       const boundedLines = cartLines.slice(0, LIMITS.TOTAL_ITEMS_MAX);
 
       const saved: SavedOrder = {
@@ -574,9 +1233,9 @@ export default function App() {
           checked: false,
         })),
       };
-      setOrders((prev) => [saved, ...prev]);
-      setCart({});
-      setOrderNote('');
+      setLocalOrders((prev) => [saved, ...prev]);
+      setLocalCart({});
+      setLocalOrderNote('');
       setMobileCartOpen(false);
       showToast('บันทึกใบสั่งตลาดลงประวัติแล้ว');
       setActiveTab('history');
@@ -586,8 +1245,9 @@ export default function App() {
   }
 
   // History handlers
-  async function handleLoadOrderLines() {
-    // Lines are already stored inline in local history
+  async function handleLoadOrderLines(orderId: string) {
+    if (!isTeamMode) return;
+    setExpandedHistoryOrderId(orderId);
   }
 
   async function handleToggleLineChecked(
@@ -595,7 +1255,18 @@ export default function App() {
     lineId: string,
     checked: boolean,
   ) {
-    setOrders((prev) =>
+    if (isTeamMode && user) {
+      await toggleTeamOrderLineChecked({
+        teamId: activeTeamId,
+        uid: user.uid,
+        orderId,
+        lineId,
+        checked,
+      });
+      return;
+    }
+
+    setLocalOrders((prev) =>
       prev.map((o) =>
         o.id === orderId && o.lines
           ? {
@@ -608,13 +1279,38 @@ export default function App() {
   }
 
   async function handleChangeOrderStatus(orderId: string, status: OrderStatus) {
-    setOrders((prev) =>
+    if (isTeamMode && user) {
+      await changeTeamOrderStatus({
+        teamId: activeTeamId,
+        uid: user.uid,
+        orderId,
+        status,
+      });
+      showToast('อัปเดตสถานะใบสั่งแล้ว');
+      return;
+    }
+
+    setLocalOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, status } : o)),
     );
     showToast('อัปเดตสถานะใบสั่งแล้ว');
   }
 
   function handleRepeatOrder(order: SavedOrder, lines: SavedOrderLine[]) {
+    if (isTeamMode && user) {
+      void repeatTeamOrderToCart({
+        teamId: activeTeamId,
+        uid: user.uid,
+        displayName: currentUserDisplayName,
+        lines,
+        orderNote: order.note || '',
+      }).then(() => {
+        setActiveTab('order');
+        showToast(`โหลดรายการซ้ำ ${lines.length} รายการเข้าใบสั่งทีมวันนี้แล้ว`);
+      });
+      return;
+    }
+
     const nextCart: Record<string, CartLine> = {};
     for (const l of lines) {
       nextCart[l.itemId] = {
@@ -627,15 +1323,21 @@ export default function App() {
         note: l.note,
       };
     }
-    setCart(nextCart);
-    setOrderDate(getTodayIso());
-    setOrderNote(order.note || '');
+    setLocalCart(nextCart);
+    setLocalOrderDate(getTodayIso());
+    setLocalOrderNote(order.note || '');
     setActiveTab('order');
     showToast(`โหลดรายการซ้ำ ${lines.length} รายการเข้าใบสั่งวันนี้แล้ว`);
   }
 
   async function handleDeleteOrder(orderId: string) {
-    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    if (isTeamMode) {
+      await deleteTeamOrder(activeTeamId, orderId);
+      showToast('ลบใบสั่งตลาดแล้ว');
+      return;
+    }
+
+    setLocalOrders((prev) => prev.filter((o) => o.id !== orderId));
     showToast('ลบใบสั่งตลาดแล้ว');
   }
 
@@ -648,6 +1350,8 @@ export default function App() {
     }
   }
 
+  const orderHeadingTitle = teamInfo ? `ใบสั่งตลาด ${teamInfo.name}` : 'ใบสั่งตลาด ครัวร้อน';
+
   return (
     <div className="min-h-screen bg-[#F6F7F6] text-zinc-900 flex flex-col">
       <TopBar
@@ -658,6 +1362,9 @@ export default function App() {
         }}
         cartCount={cartLines.length}
         historyCount={orders.length}
+        teamName={isTeamMode ? teamInfo?.name ?? 'ทีมครัว' : null}
+        memberCount={isTeamMode ? teamMembers.length : 0}
+        onOpenTeam={() => setTeamModalOpen(true)}
         onOpenOrder={handleOpenOrderFromTopBar}
       />
 
@@ -707,8 +1414,8 @@ export default function App() {
                 categories={categories}
                 orderDate={orderDate}
                 orderNote={orderNote}
-                onChangeDate={setOrderDate}
-                onChangeOrderNote={setOrderNote}
+                onChangeDate={handleChangeOrderDate}
+                onChangeOrderNote={handleChangeOrderNote}
                 onUpdateQty={handleUpdateCartQty}
                 onUpdateLineNote={handleUpdateCartLineNote}
                 onRemoveLine={handleRemoveCartLine}
@@ -717,7 +1424,7 @@ export default function App() {
                 onSaveOrder={handleSaveOrder}
                 onSaveImage={() =>
                   handleExportImage({
-                    title: 'ใบสั่งตลาด ครัวร้อน',
+                    title: orderHeadingTitle,
                     orderDate,
                     orderNote,
                     lines: cartLines,
@@ -725,7 +1432,7 @@ export default function App() {
                 }
                 onPrint={() =>
                   triggerPrint({
-                    title: 'ใบสั่งตลาด ครัวร้อน',
+                    title: orderHeadingTitle,
                     orderDate,
                     orderNote,
                     lines: cartLines,
@@ -741,7 +1448,7 @@ export default function App() {
           <HistoryView
             orders={orders}
             categories={categories}
-            loadingLinesFor={null}
+            loadingLinesFor={loadingLinesFor}
             onLoadOrderLines={handleLoadOrderLines}
             onToggleLineChecked={handleToggleLineChecked}
             onChangeStatus={handleChangeOrderStatus}
@@ -809,8 +1516,8 @@ export default function App() {
               categories={categories}
               orderDate={orderDate}
               orderNote={orderNote}
-              onChangeDate={setOrderDate}
-              onChangeOrderNote={setOrderNote}
+              onChangeDate={handleChangeOrderDate}
+              onChangeOrderNote={handleChangeOrderNote}
               onUpdateQty={handleUpdateCartQty}
               onUpdateLineNote={handleUpdateCartLineNote}
               onRemoveLine={handleRemoveCartLine}
@@ -819,7 +1526,7 @@ export default function App() {
               onSaveOrder={handleSaveOrder}
               onSaveImage={() =>
                 handleExportImage({
-                  title: 'ใบสั่งตลาด ครัวร้อน',
+                  title: orderHeadingTitle,
                   orderDate,
                   orderNote,
                   lines: cartLines,
@@ -827,7 +1534,7 @@ export default function App() {
               }
               onPrint={() =>
                 triggerPrint({
-                  title: 'ใบสั่งตลาด ครัวร้อน',
+                  title: orderHeadingTitle,
                   orderDate,
                   orderNote,
                   lines: cartLines,
@@ -840,6 +1547,34 @@ export default function App() {
             />
           </div>
         </div>
+      )}
+
+      {/* Team Collaboration Modal */}
+      {teamModalOpen && (
+        <TeamModal
+          user={user}
+          authReady={authReady}
+          team={isTeamMode ? teamInfo : null}
+          members={teamMembers}
+          initialInviteCode={pendingInviteCode}
+          onClose={() => setTeamModalOpen(false)}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          onCreateTeam={handleCreateTeam}
+          onJoinTeam={handleJoinTeam}
+          onRenameTeam={handleRenameTeam}
+          onRemoveMember={handleRemoveMember}
+          onLeaveTeam={handleLeaveTeam}
+          onCopyInviteCode={async (code) => {
+            await copyText(code);
+            showToast(`คัดลอกรหัสทีม ${code} แล้ว`);
+          }}
+          onCopyInviteLink={async (code) => {
+            const url = `${window.location.origin}${window.location.pathname}?team=${code}`;
+            await copyText(url);
+            showToast('คัดลอกลิงก์เชิญเข้าร่วมทีมแล้ว');
+          }}
+        />
       )}
 
       {/* Category Modal */}

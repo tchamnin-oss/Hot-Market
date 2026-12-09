@@ -190,6 +190,14 @@ export function OrderPanel({
                           </p>
                           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[11px] text-zinc-500">
                             <span>{line.qty > 0 ? line.unit : 'ไม่ระบุจำนวน'}</span>
+                            {line.updatedByName && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-zinc-400 truncate max-w-[96px]">
+                                  โดย {line.updatedByName}
+                                </span>
+                              </>
+                            )}
                             {line.note && !isEditingNote && (
                               <>
                                 <span aria-hidden="true">·</span>

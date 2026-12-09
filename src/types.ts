@@ -4,6 +4,8 @@ export type OrderStatus = 'draft' | 'ordered' | 'completed';
 
 export type AppTab = 'order' | 'history';
 
+export type TeamRole = 'owner' | 'member';
+
 export interface Category {
   id: string;
   name: string;
@@ -31,6 +33,7 @@ export interface CartLine {
   qty: number;
   unit: string;
   note: string;
+  updatedByName?: string;
 }
 
 export interface SavedOrderLine extends CartLine {
@@ -47,4 +50,20 @@ export interface SavedOrder {
   totalItems: number;
   createdAtMs: number;
   lines?: SavedOrderLine[];
+}
+
+export interface TeamInfo {
+  id: string;
+  ownerId: string;
+  name: string;
+  inviteCode: string;
+  activeOrderDate: string;
+  activeOrderNote: string;
+}
+
+export interface TeamMember {
+  userId: string;
+  displayName: string;
+  role: TeamRole;
+  joinedViaCode: string;
 }
