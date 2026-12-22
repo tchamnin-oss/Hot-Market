@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Check,
   Copy,
+  FileDown,
   ImageDown,
   Minus,
   Plus,
@@ -33,9 +34,11 @@ interface OrderPanelProps {
   onCopyLine: () => Promise<void>;
   onSaveOrder: () => Promise<void>;
   onSaveImage: () => Promise<void>;
+  onSavePdf: () => Promise<void>;
   onPrint: () => void;
   savingOrder: boolean;
   exportingImage: boolean;
+  exportingPdf: boolean;
   copied: boolean;
   onCloseDrawer?: () => void;
 }
@@ -54,9 +57,11 @@ export function OrderPanel({
   onCopyLine,
   onSaveOrder,
   onSaveImage,
+  onSavePdf,
   onPrint,
   savingOrder,
   exportingImage,
+  exportingPdf,
   copied,
   onCloseDrawer,
 }: OrderPanelProps) {
@@ -340,7 +345,7 @@ export function OrderPanel({
           )}
         </button>
 
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             disabled={lines.length === 0 || exportingImage}
@@ -349,6 +354,15 @@ export function OrderPanel({
           >
             <ImageDown className="w-3.5 h-3.5 shrink-0" />
             <span>{exportingImage ? 'กำลังสร้าง...' : 'เซฟรูปภาพ'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={lines.length === 0 || exportingPdf}
+            onClick={onSavePdf}
+            className="min-h-[40px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium text-emerald-900 bg-emerald-50 hover:bg-emerald-100 disabled:bg-zinc-100 disabled:text-zinc-400 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5 shrink-0" />
+            <span>{exportingPdf ? 'กำลังสร้าง...' : 'เซฟ PDF'}</span>
           </button>
           <button
             type="button"

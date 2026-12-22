@@ -5,6 +5,7 @@ import {
   ChevronUp,
   ClipboardList,
   Copy,
+  FileDown,
   ImageDown,
   Pencil,
   Printer,
@@ -36,6 +37,8 @@ interface HistoryViewProps {
   onRepeatOrder: (order: SavedOrder, lines: SavedOrderLine[]) => void;
   onCopyOrder: (order: SavedOrder, lines: SavedOrderLine[]) => Promise<void>;
   onSaveImageOrder: (order: SavedOrder, lines: SavedOrderLine[]) => Promise<void>;
+  onSavePdfOrder: (order: SavedOrder, lines: SavedOrderLine[]) => Promise<void>;
+  exportingPdf?: boolean;
   onPrintOrder: (order: SavedOrder, lines: SavedOrderLine[]) => void;
   onDeleteOrder: (orderId: string) => Promise<void>;
 }
@@ -64,6 +67,8 @@ export function HistoryView({
   onRepeatOrder,
   onCopyOrder,
   onSaveImageOrder,
+  onSavePdfOrder,
+  exportingPdf = false,
   onPrintOrder,
   onDeleteOrder,
 }: HistoryViewProps) {
@@ -233,6 +238,16 @@ export function HistoryView({
                         >
                           <ImageDown className="w-3.5 h-3.5" />
                           <span>เซฟรูปภาพ</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={lines.length === 0 || exportingPdf}
+                          onClick={() => onSavePdfOrder(order, lines)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-50 rounded-lg cursor-pointer"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>{exportingPdf ? 'กำลังสร้าง...' : 'เซฟ PDF'}</span>
                         </button>
 
                         <button

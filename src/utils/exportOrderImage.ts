@@ -1,7 +1,7 @@
 import type { CartLine, Category, ColorTone } from '../types';
 import { formatQty, formatThaiDate, groupLinesByCategory } from './validation';
 
-const TONE_STYLES: Record<
+export const TONE_STYLES: Record<
   ColorTone,
   { headerBg: string; headerText: string; badgeBg: string; border: string; accent: string }
 > = {
@@ -49,7 +49,7 @@ const TONE_STYLES: Record<
   },
 };
 
-function drawRoundedRect(
+export function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -71,7 +71,7 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawTopRoundedRect(
+export function drawTopRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -91,7 +91,7 @@ function drawTopRoundedRect(
   ctx.closePath();
 }
 
-function wrapText(
+export function wrapText(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,

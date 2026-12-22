@@ -52,6 +52,7 @@ import {
   sanitizeText,
 } from './utils/validation';
 import { exportOrderAsImage } from './utils/exportOrderImage';
+import { exportOrderAsPdf } from './utils/exportOrderPdf';
 import { TopBar } from './components/TopBar';
 import { OrderView } from './components/OrderView';
 import { OrderPanel } from './components/OrderPanel';
@@ -226,6 +227,7 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
   const [exportingImage, setExportingImage] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   // Modals
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -861,6 +863,27 @@ export default function App() {
     }
   }
 
+  async function handleExportPdf(payload: {
+    title: string;
+    orderDate: string;
+    orderNote: string;
+    lines: (CartLine & { checked?: boolean })[];
+  }) {
+    if (payload.lines.length === 0 || exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      await exportOrderAsPdf({
+        ...payload,
+        categories,
+      });
+      showToast('บันทึกไฟล์ PDF ใบสั่งตลาดเรียบร้อยแล้ว');
+    } catch {
+      showToast('ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setExportingPdf(false);
+    }
+  }
+
   // Save current cart to History
   async function handleSaveOrder() {
     if (cartLines.length === 0 || savingOrder || !ensureReadyOrWarn()) return;
@@ -1070,6 +1093,14 @@ export default function App() {
                     lines: cartLines,
                   })
                 }
+                onSavePdf={() =>
+                  handleExportPdf({
+                    title: 'ใบสั่งตลาด Market-Hot',
+                    orderDate,
+                    orderNote,
+                    lines: cartLines,
+                  })
+                }
                 onPrint={() =>
                   triggerPrint({
                     title: 'ใบสั่งตลาด Market-Hot',
@@ -1080,6 +1111,7 @@ export default function App() {
                 }
                 savingOrder={savingOrder}
                 exportingImage={exportingImage}
+                exportingPdf={exportingPdf}
                 copied={copied}
               />
             </aside>
@@ -1114,6 +1146,15 @@ export default function App() {
                 lines,
               })
             }
+            onSavePdfOrder={(ord, lines) =>
+              handleExportPdf({
+                title: ord.title,
+                orderDate: ord.orderDate,
+                orderNote: ord.note,
+                lines,
+              })
+            }
+            exportingPdf={exportingPdf}
             onPrintOrder={(ord, lines) =>
               triggerPrint({
                 title: ord.title,
@@ -1174,6 +1215,14 @@ export default function App() {
                   lines: cartLines,
                 })
               }
+              onSavePdf={() =>
+                handleExportPdf({
+                  title: 'ใบสั่งตลาด Market-Hot',
+                  orderDate,
+                  orderNote,
+                  lines: cartLines,
+                })
+              }
               onPrint={() =>
                 triggerPrint({
                   title: 'ใบสั่งตลาด Market-Hot',
@@ -1184,6 +1233,7 @@ export default function App() {
               }
               savingOrder={savingOrder}
               exportingImage={exportingImage}
+              exportingPdf={exportingPdf}
               copied={copied}
               onCloseDrawer={() => setMobileCartOpen(false)}
             />
